@@ -1104,7 +1104,7 @@ a.wm-chip:hover{background:var(--accent);color:var(--on-accent)}
 
 /* scroll story: steps on the left, a sticky stage on the right */
 .hm-scrolly{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:34px;margin-top:40px;position:relative}
-.hm-steps{padding:8vh 0 0}
+.hm-steps{padding:0}
 .hm-step{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--line);padding:18px 20px;margin:0 0 58vh;opacity:.45;transition:opacity .3s,border-color .3s,transform .3s}
 .hm-step.on{opacity:1;border-left-color:var(--accent);transform:translateX(4px)}
 .hm-step.hm-auto{padding:14px 18px}
@@ -1225,6 +1225,7 @@ a.wm-chip:hover{background:var(--accent);color:var(--on-accent)}
 .hm-lg-more p{font-size:13.5px;line-height:1.55;color:var(--ink-2);margin:0 0 8px;max-width:780px}
 .hm-quotes{display:flex;flex-wrap:wrap;gap:8px}
 .hm-chat{flex-direction:column;flex-wrap:nowrap;align-items:flex-start;margin-top:12px}
+.hm-q img.hm-q-pic{display:block;width:auto;height:auto;max-width:100%;max-height:260px;margin:6px 0 2px;border-radius:8px;object-fit:contain}
 .hm-q{display:flex;gap:8px;align-items:flex-start;background:var(--surface-2);border:1px solid var(--line);border-radius:14px 14px 14px 2px;padding:7px 11px;max-width:360px}
 .hm-q img{width:22px;height:22px;object-fit:contain;flex-shrink:0;margin-top:1px}
 .hm-q b{font-size:11px;margin-right:6px}

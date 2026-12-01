@@ -334,7 +334,7 @@
         const stepHtml = (st, n) => `<article class="hm-step ${st.kind === 'auto' ? 'hm-auto' : ''}" data-n="${n}">
             <div class="hm-step-top"><span class="pill ${st.kind === 'auto' ? 'pill-dark' : 'pill-accent'}">${esc(st.tag || '')}</span><span class="hm-step-clock">${esc(clockOf(tl[st.i]))}${st.view === 'pre' ? ' · at the snap' : ''}</span></div>
             <h3>${esc(st.h || '')}</h3>${(st.p || []).map(p => `<p>${md(p)}</p>`).join('')}${st.note ? `<div class="hm-step-note">${esc(st.note)}</div>` : ''}${st.chat ? `<div class="hm-quotes hm-chat">${st.chat.map(q =>
-                `<div class="hm-q"><div><b>${esc(q.who)}</b>${q.reply ? `<small>replying to ${esc(q.reply)}</small>` : ''}<span>${esc(q.text)}</span></div></div>`).join('')}</div>` : ''}</article>`;
+                `<div class="hm-q"><img src="${GT.logo(q.who)}" alt=""><div><b>${esc(q.who)}</b><small>${esc(q.when || '')}</small>${q.text ? `<span>${esc(q.text)}</span>` : ''}${q.img ? `<img class="hm-q-pic" src="${url('assets/images/' + q.img)}" alt="" loading="lazy">` : ''}</div></div>`).join('')}</div>` : ''}</article>`;
         const wi = s.whatif;
         content.innerHTML = `<div class="wrap">
             ${s.dek ? `<p class="hm-dek">${esc(s.dek)}</p>` : ''}
