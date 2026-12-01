@@ -1224,6 +1224,7 @@ a.wm-chip:hover{background:var(--accent);color:var(--on-accent)}
 .hm-lg-more{grid-column:1 / -1;padding:0 0 12px 212px}
 .hm-lg-more p{font-size:13.5px;line-height:1.55;color:var(--ink-2);margin:0 0 8px;max-width:780px}
 .hm-quotes{display:flex;flex-wrap:wrap;gap:8px}
+.hm-chat{flex-direction:column;flex-wrap:nowrap;align-items:flex-start;margin-top:12px}
 .hm-q{display:flex;gap:8px;align-items:flex-start;background:var(--surface-2);border:1px solid var(--line);border-radius:14px 14px 14px 2px;padding:7px 11px;max-width:360px}
 .hm-q img{width:22px;height:22px;object-fit:contain;flex-shrink:0;margin-top:1px}
 .hm-q b{font-size:11px;margin-right:6px}
