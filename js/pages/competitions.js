@@ -12,6 +12,7 @@
     if (page === 'index') {
         SITE.subHeader({ crumbs: [['Past Seasons']],
                          tabs: [{ label: 'All Seasons', href: url('pages/past-seasons/index.html'), active: true },
+                                { label: 'Head-to-Head Matrix', href: url('pages/past-seasons/h2h.html') },
                                 { label: 'Historic League Moments', href: url('pages/past-seasons/moments.html') }] });
         SITE.hero({ title: 'Past Seasons', size: 'short', dots: false, image: 'background-7.png',
                     meta: [`${seasonList.length} seasons of Grass Touchers FFL · ${seasonList[seasonList.length - 1]}-${seasonList[0]}`] });

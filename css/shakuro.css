@@ -2394,6 +2394,11 @@ a.ap-row:hover{background:var(--hover)}
 .tf-ramp-ticks b{font-weight:600}
 /* head-to-head: logos centred over their columns (img is display:block site-wide, so text-align alone can't centre it) */
 .tf-matrix th.tf-mh img{margin:0 auto}
+/* Past Seasons: all-time Head-to-Head Matrix (h2h.js) on the tf-matrix look */
+.h2h-matrix tr.h2h-group td{height:30px;padding:0 8px;vertical-align:bottom;padding-bottom:6px;border-top:2px solid var(--line-strong);font-size:9.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.h2h-matrix td.h2h-tot{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.h2h-matrix td.h2h-tot small{margin-left:6px;font-size:10px;font-weight:600;color:var(--muted)}
+.h2h-matrix td.tf-p{font-variant-numeric:tabular-nums;white-space:nowrap}
 /* Weekly Scoring Position table (score-ranks.js): one-line, centred headings; the rank bands share a group heading */
 .sr-table th{white-space:nowrap;text-overflow:ellipsis;vertical-align:middle;letter-spacing:.06em}
 .sr-table th.num,.sr-table td.num{text-align:center}

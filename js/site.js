@@ -53,6 +53,7 @@
             { key: 'transactions', label: 'Transactions', href: 'pages/past-seasons/transactions.html' },   // trades + free agency
             { key: 'draft', label: 'Draft Grades', tab: 'Draft', href: 'pages/past-seasons/draft.html' },
             { key: 'all-pro', label: 'All-Pro Teams', tab: 'All-Pro', href: 'pages/past-seasons/all-pro.html' },
+            { key: 'h2h', label: 'Head-to-Head Matrix', href: 'pages/past-seasons/h2h.html', menuOnly: true },   // cross-season: tab only on All Seasons
             { key: 'moments', label: 'Historic League Moments', href: 'pages/past-seasons/moments.html', menuOnly: true }   // cross-season: tab only on All Seasons
         ] }
     ];
@@ -78,7 +79,7 @@
     // any season's game) showing the current season: no ?season=, or ?season= equal to the newest season (known once
     // data.js calls setSeason)
     let currentSeason = null;
-    const seasonPage = section === 'competitions' && !['index', 'moments', 'game-center'].includes(page);
+    const seasonPage = section === 'competitions' && !['index', 'h2h', 'moments', 'game-center'].includes(page);
     const onCurrentSeason = () => seasonPage && (!param('season') || (currentSeason != null && Number(param('season')) === Number(currentSeason)));
     const navKey = () => onCurrentSeason() ? 'current' : section;
 
