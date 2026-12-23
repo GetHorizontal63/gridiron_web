@@ -338,13 +338,21 @@
             parts.push(sec('Draft order', h('div', { class: 'dr-set-list' }, orderRows),
                 editing ? h('button', { class: 'btn small', type: 'button', onclick: (e) => run(e.target, async () => { await post(`${base}/randomize`, {}); await poll(); }) }, 'Randomize') : null));
             if (editing) {
-                form = form || { rounds: d.rounds, secs: d.seconds_per_pick };
+                // the start time shows in this browser's local time; the draft starts by itself then (the server's clock)
+                const local = (iso) => { if (!iso) return ''; const t = new Date(iso); return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+                form = form || { rounds: d.rounds, secs: d.seconds_per_pick, when: local(d.scheduled_at) };
                 const rounds = h('input', { type: 'number', min: 1, max: 30, value: form.rounds, oninput: () => { form.rounds = rounds.value; } });
                 const secs = h('input', { type: 'number', min: 10, max: 3600, value: form.secs, oninput: () => { form.secs = secs.value; } });
+                const when = h('input', { type: 'datetime-local', value: form.when, oninput: () => { form.when = when.value; } });
+                const clear = h('button', { class: 'btn small', type: 'button', disabled: !form.when, onclick: () => { form.when = ''; when.value = ''; clear.disabled = true; } }, 'Clear');
+                when.addEventListener('input', () => { clear.disabled = !when.value; });
                 parts.push(sec('Settings', h('div', { class: 'stack gap-sm' },
                     h('div', { class: 'form-grid' }, h('label', { class: 'field' }, 'Rounds', rounds), h('label', { class: 'field' }, 'Seconds per pick', secs)),
+                    h('label', { class: 'field' }, 'Start time', h('div', { class: 'dr-set-when' }, when, clear)),
                     h('div', {}, h('button', { class: 'btn', type: 'button', onclick: (e) => run(e.target, async () => {
-                        await put(`${base}/settings`, { rounds: Number(rounds.value), seconds_per_pick: Number(secs.value) }); form = null; toast('Settings saved', 'good'); await poll();
+                        const body = { rounds: Number(rounds.value), seconds_per_pick: Number(secs.value) };
+                        if (when.value) body.scheduled_at = new Date(when.value).toISOString(); else body.clear_scheduled_at = true;
+                        await put(`${base}/settings`, body); form = null; toast('Settings saved', 'good'); await poll();
                     }) }, 'Save settings')))));
             } else {
                 parts.push(sec('Settings', h('div', { class: 'dr-set-facts' },

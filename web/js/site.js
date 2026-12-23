@@ -228,11 +228,16 @@
         const commish = (me.leagues || []).some(l => l.role === 'commissioner');
         const links = [{ page: 'my-team', label: 'My Team', href: 'pages/my-team.html' }];
         if (commish) links.push({ page: 'commissioner', label: 'Manage League', href: 'pages/members/commissioner.html' });
-        const html = links.map(l => `<a href="${url(l.href)}" class="${section === 'members' && page === l.page ? 'active' : ''}">${esc(l.label)}</a>`).join('');
+        const link = l => `<a href="${url(l.href)}" class="${section === 'members' && page === l.page ? 'active' : ''}">${esc(l.label)}</a>`;
+        // desktop: My Team in the main menu, Manage League in the top bar between Search and Sign out (commissioners and the
+        // site admin); the phone drawer keeps both
         const nav = document.querySelector('.main-nav');
-        if (nav) nav.insertAdjacentHTML('afterbegin', html);
+        if (nav) nav.insertAdjacentHTML('afterbegin', link(links[0]));
         const top = document.querySelector('.drawer-top');
-        if (top) top.insertAdjacentHTML('beforeend', html);
+        if (top) top.insertAdjacentHTML('beforeend', links.map(link).join(''));
+        if (util && (commish || me.is_admin)) {
+            util.insertAdjacentHTML('beforeend', `<a class="util-manage${section === 'members' && page === 'commissioner' ? ' active' : ''}" href="${url('pages/members/commissioner.html')}">Manage League</a>`);
+        }
         if (util) {
             util.insertAdjacentHTML('beforeend', `<button class="util-acct" type="button" id="util-signout" title="Signed in as ${esc(me.display_name)}">Sign out</button>`);
             document.getElementById('util-signout').addEventListener('click', async () => {

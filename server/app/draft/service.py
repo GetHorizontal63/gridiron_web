@@ -245,19 +245,39 @@ def randomize_order(conn: sqlite3.Connection, league_id: int, user_id: int, seed
 # -- running the clock ------------------------------------------------------------------------------------------------------------
 
 
+def _begin(conn: sqlite3.Connection, d: sqlite3.Row, league_id: int, now: datetime, user_id: int | None, detail: str = "") -> datetime:
+    """Put the first team on the clock (inside the caller's transaction). Returns the first deadline."""
+    if not conn.execute("SELECT 1 FROM draft_ranks WHERE draft_id = ? LIMIT 1", (d["id"],)).fetchone():
+        rank_by_adp(conn, d["id"])
+    deadline = now + timedelta(seconds=d["seconds_per_pick"])
+    conn.execute("UPDATE drafts SET status = 'live', started_at = ?, current_pick = 1, pick_deadline = ? WHERE id = ?",
+                 (iso(now), iso(deadline), d["id"]))
+    conn.execute("UPDATE leagues SET status = 'drafting' WHERE id = ?", (league_id,))
+    conn.execute("INSERT INTO audit_log (league_id, user_id, action, detail) VALUES (?, ?, 'draft.start', ?)", (league_id, user_id, detail))
+    return deadline
+
+
 def start(conn: sqlite3.Connection, league_id: int, user_id: int, now: datetime) -> dict:
     require_commissioner(conn, league_id, user_id)
     with transaction(conn):
         d = _draft(conn, league_id)
         _need_setup(d)
-        if not conn.execute("SELECT 1 FROM draft_ranks WHERE draft_id = ? LIMIT 1", (d["id"],)).fetchone():
-            rank_by_adp(conn, d["id"])
-        deadline = now + timedelta(seconds=d["seconds_per_pick"])
-        conn.execute("UPDATE drafts SET status = 'live', started_at = ?, current_pick = 1, pick_deadline = ? WHERE id = ?",
-                     (iso(now), iso(deadline), d["id"]))
-        conn.execute("UPDATE leagues SET status = 'drafting' WHERE id = ?", (league_id,))
-        conn.execute("INSERT INTO audit_log (league_id, user_id, action, detail) VALUES (?, ?, 'draft.start', '')", (league_id, user_id))
+        deadline = _begin(conn, d, league_id, now, user_id)
     return {"status": "live", "pick_deadline": iso(deadline)}
+
+
+def start_if_due(conn: sqlite3.Connection, league_id: int, now: datetime) -> bool:
+    """Start a draft still in setup once its scheduled start time has come. The first clock runs from now, so a server that
+    was down at the start time doesn't hand the first teams expired clocks. Safe to call any time, any number of times."""
+    d = conn.execute("SELECT * FROM drafts WHERE league_id = ?", (league_id,)).fetchone()
+    if d is None or d["status"] != "setup" or not d["scheduled_at"] or parse_iso(d["scheduled_at"]) > now:
+        return False
+    with transaction(conn):
+        d = _draft(conn, league_id)
+        if d["status"] != "setup" or not d["scheduled_at"] or parse_iso(d["scheduled_at"]) > now:
+            return False  # another request got here first, or the time changed
+        _begin(conn, d, league_id, now, None, "scheduled")
+    return True
 
 
 def pause(conn: sqlite3.Connection, league_id: int, user_id: int, now: datetime) -> dict:
@@ -582,7 +602,8 @@ def available_players(conn: sqlite3.Connection, league_id: int, *, q: str | None
 
 
 def view(conn: sqlite3.Connection, league_id: int, user_id: int, now: datetime) -> dict:
-    """The whole draft board in one payload (what the draft room polls). Runs the clock first."""
+    """The whole draft board in one payload (what the draft room polls). Starts a draft whose time has come and runs the clock first."""
+    start_if_due(conn, league_id, now)
     advance(conn, league_id, now)
     require_member(conn, league_id, user_id)
     d = _draft(conn, league_id)
@@ -659,10 +680,13 @@ def auto_lineup(conn: sqlite3.Connection, league_id: int, team_id: int, draft_id
 
 
 def tick(db_path, now: datetime) -> int:
-    """Run the pick clock for every live draft. One short-lived connection per call."""
+    """Start every draft whose scheduled time has come, then run the pick clock for every live draft. One short-lived
+    connection per call. Returns the picks made."""
     from ..db import connect
     conn = connect(db_path)
     try:
+        for r in conn.execute("SELECT league_id FROM drafts WHERE status = 'setup' AND scheduled_at IS NOT NULL").fetchall():
+            start_if_due(conn, r["league_id"], now)
         return sum(advance(conn, r["league_id"], now) for r in conn.execute("SELECT league_id FROM drafts WHERE status = 'live'").fetchall())
     finally:
         conn.close()

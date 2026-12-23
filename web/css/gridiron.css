@@ -236,6 +236,13 @@ body.gx{--good:var(--win);--bad:var(--loss);--warn:#c98a10}
 .gx .dr-leftcol .dr-cb-right:empty{display:none}
 .gx .dr-picks{grid-area:picks;min-height:0;overflow-y:auto}
 .gx .dr-picks:empty,.gx .dr-side:empty{display:none}
+/* League's chips on the league pages (Scoreboard, Standings, Schedule, Playoffs, Activity, ...), as on My Team's League view */
+.gx .lg-chips{margin:-2px 20px 20px}   /* the same place and width as My Team's League chips */
+.gx .lg-seg{display:flex;width:100%;max-width:none}
+.gx .lg-seg a{flex:1 1 auto;display:inline-flex;align-items:center;justify-content:center;padding:8px 13px;font-size:10px;font-weight:800;letter-spacing:.08em;
+    text-transform:uppercase;color:var(--muted);white-space:nowrap;text-decoration:none}
+.gx .lg-seg a:hover{color:var(--ink)}
+.gx .lg-seg a.on{background:var(--dark);color:#fff}
 .gx .dr-picklist{display:flex;flex-direction:column;gap:6px}
 /* draft settings: the gear in the top bar opens this panel at the window's top right */
 .gx .dr-settings{position:fixed;top:58px;right:24px;z-index:60;width:440px;max-height:calc(100vh - 74px);display:flex;flex-direction:column;
@@ -263,6 +270,8 @@ body.gx{--good:var(--win);--bad:var(--loss);--warn:#c98a10}
 .gx .dr-set-auto{flex:none;font-size:9.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);opacity:.45}
 .gx .dr-set-auto.on{color:var(--accent);opacity:1}
 .gx .dr-set-move{flex:none;display:flex;gap:4px}
+.gx .dr-set-when{display:flex;gap:8px;align-items:center}
+.gx .dr-set-when input{flex:1 1 auto;min-width:0}
 .gx .dr-set-facts > div{display:flex;align-items:center;justify-content:space-between;height:30px;font-size:13px}
 .gx .dr-set-facts span{color:var(--muted)}
 .gx .dr-switch{flex:none;position:relative;width:40px;height:22px;padding:0;border:0;border-radius:11px;background:var(--line);cursor:pointer;transition:background .15s}

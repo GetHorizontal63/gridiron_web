@@ -217,16 +217,38 @@
 
     /** The league menu: the same tabs, in the same order and place, on My Team and on every league page (my-team.js
         uses it too). active: a tab key; o: { leagueId, isCommish } when this page's ctx isn't set up (My Team). */
+    // League's own pages: chips under the League tab (and on each of these pages), in this order
+    const LEAGUE_PAGES = [['matchups', 'Scoreboard'], ['standings', 'Standings'], ['schedule', 'Schedule'], ['brackets', 'Playoffs'], ['transactions', 'Activity']];
+    const LEAGUE_KEYS = new Set(LEAGUE_PAGES.map(([k]) => k));
+    /** The desktop league menu: My Team, Matchup, Free Agency, Draft (around draft time), League, Trades. Manage League is in
+        the top bar (site.js). */
     function leagueTabs(active, o) {
         o = o || ctx;
         const lid = o.leagueId ? `?league=${o.leagueId}` : '';
         const team = (v) => SITE.url('pages/my-team.html#/' + v), page = (f) => SITE.url(`pages/members/${f}.html${lid}`);
-        return [['roster', 'Roster', team('roster')], ['matchup', 'Matchup', team('matchup')], ['players', 'Players', team('players')],
-            ['draft', 'Draft', team('draft')], ['league', 'League', team('league')], ['matchups', 'Scoreboard', page('matchups')],
-            ['standings', 'Standings', page('standings')], ['schedule', 'Schedule', page('schedule')], ['brackets', 'Playoffs', page('brackets')],
-            ['trades', 'Trades', page('trades')], ['transactions', 'Activity', page('transactions')],
-            ...(o.isCommish ? [['commissioner', 'Manage League', page('commissioner')]] : [])]
-            .map(([key, label, href]) => ({ label, href, active: key === active }));
+        const status = o.league && o.league.status, draftTime = status === 'predraft' || status === 'drafting';
+        const on = LEAGUE_KEYS.has(active) ? 'league' : active;
+        return [['roster', 'My Team', team('roster')], ['matchup', 'Matchup', team('matchup')], ['players', 'Free Agency', team('players')],
+            ...(draftTime || active === 'draft' ? [['draft', 'Draft', team('draft')]] : []),
+            ['league', 'League', page(LEAGUE_PAGES[0][0])], ['trades', 'Trades', page('trades')]]
+            .map(([key, label, href]) => ({ label, href, active: key === on }));
+    }
+    /** The League tab's chips: the league pages, then My Team's league views (achievements, power rankings, ...). */
+    function leagueChips(active, o) {
+        o = o || ctx;
+        const lid = o.leagueId ? `?league=${o.leagueId}` : '';
+        const page = (f) => SITE.url(`pages/members/${f}.html${lid}`), view = (s) => SITE.url('pages/my-team.html#/league/' + s);
+        return [...LEAGUE_PAGES.map(([k, l]) => [k, l, page(k)]), ['achievements', 'Achievements', view('achievements')], ['power', 'Power Rankings', view('power')],
+            ['draft', 'Draft Recap', view('draft')], ['board', 'Message Board', view('board')], ['settings', 'Settings', view('settings')]]
+            .map(([key, label, href]) => ({ key, label, href, active: key === active }));
+    }
+    /** The chips row on a league page (Scoreboard, Standings, ...), at the top of its content, as on My Team's League view. */
+    function leagueChipRow(active) {
+        const main = document.querySelector('#content .gx-main');
+        if (!main) return;
+        let row = document.getElementById('league-chips');
+        if (!row) { row = h('div', { id: 'league-chips', class: 'lg-chips' }); main.insertBefore(row, main.firstChild); }
+        mount(row, h('div', { class: 'seg lg-seg' }, leagueChips(active).map((c) => h('a', { href: c.href, class: c.active ? 'on' : '' }, c.label))));
     }
     // a league page's place in that menu (the old My Team and Players pages are the My Team views now)
     const TAB_OF = { lineup: 'roster', index: null };
@@ -236,7 +258,9 @@
         if (SHELL) {
             // Shakuro shell: the league menu in the dark sub header, with no crumbs so the tabs sit where My Team has
             // them; Sign out is in the util bar (site.js)
-            SITE.subHeader({ crumbs: [], tabs: leagueTabs(active in TAB_OF ? TAB_OF[active] : active) });
+            const key = active in TAB_OF ? TAB_OF[active] : active;
+            SITE.subHeader({ crumbs: [], tabs: leagueTabs(key) });
+            if (LEAGUE_KEYS.has(key)) leagueChipRow(key);
             return;
         }
         const strip = document.getElementById('members-nav');
@@ -490,6 +514,6 @@
         api, get, post, put, patch, del, ApiError,
         toast, fail, run, modal, confirmDialog,
         ctx, boot, configure, asset, SHELL, pageUrl, qs, loadTeams, teamMap, teamCell, panel, tableOf, emptyBox, statusPill, field, tabs,
-        describeTx, standingsTable, divisionPanels, nflTag, playoffPill, WEEKDAYS, leagueTabs,
+        describeTx, standingsTable, divisionPanels, nflTag, playoffPill, WEEKDAYS, leagueTabs, leagueChips,
     };
 })();

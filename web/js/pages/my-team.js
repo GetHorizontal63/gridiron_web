@@ -13,6 +13,15 @@
     const root = document.getElementById('mtd-root');
     const S = C.state;
     const VIEWS = [['roster', 'Roster'], ['matchup', 'Matchup'], ['players', 'Players'], ['draft', 'Draft'], ['league', 'League']];
+    // the desktop menu (the same as members-app.js leagueTabs on the league server's own site): Draft only around draft time
+    const TAB_LABEL = { roster: 'My Team', matchup: 'Matchup', players: 'Free Agency', draft: 'Draft', league: 'League', trades: 'Trades' };
+    const draftTime = () => { const s = S.ctx && S.ctx.league && S.ctx.league.status; return s === 'predraft' || s === 'drafting'; };
+    const menuTabs = view => {
+        const tradesOn = view === 'roster' && /^#\/roster\/trade/.test(location.hash);
+        return [['roster', 'My Team', href('roster')], ['matchup', 'Matchup', href('matchup')], ['players', 'Free Agency', href('players')],
+            ...(draftTime() || view === 'draft' ? [['draft', 'Draft', href('draft')]] : []), ['league', 'League', href('league')], ['trades', 'Trades', href('roster', 'trades')]]
+            .map(([k, l, u]) => ({ label: l, href: u, active: k === 'trades' ? tradesOn : k === view && !(k === 'roster' && tradesOn) }));
+    };
 
     // ------------------------------------------------------------------ small building blocks (site classes)
     const href = (view, sub = '', params = {}) => {
@@ -38,9 +47,10 @@
         const mine = C.isMine(team);
         // with the Members pages beside the views the tab row needs the whole bar: no crumbs then
         // on the league server's own site: the league menu every league page shares (members-app.js), same order and place
+        // the menu: My Team, Matchup, Free Agency, (Draft, around draft time), League, Trades
         SITE.subHeader(SERVER === 'same-origin' && window.FFL && FFL.leagueTabs
-            ? { crumbs: [], tabs: FFL.leagueTabs(view, { leagueId: S.ctx && S.ctx.leagueId, isCommish: C.isCommish() }) }
-            : { crumbs: [['My Team', '#/roster'], [VIEWS.find(v => v[0] === view)[1]]], tabs: VIEWS.map(([k, l]) => ({ label: l, href: href(k), active: k === view })) });
+            ? { crumbs: [], tabs: FFL.leagueTabs(view, { leagueId: S.ctx && S.ctx.leagueId, isCommish: C.isCommish(), league: S.ctx && S.ctx.league }) }
+            : { crumbs: [['My Team', '#/roster'], [(TAB_LABEL[view] || view)]], tabs: menuTabs(view) });
         // the matchup names its own hero ("GABE VS MARIO", like the game center); every other view shows the team
         const h = S.nextHero || { key: 'team' + team.id + ':' + team.name + ':' + team.owner_name, title: team.name, meta: [esc(team.owner_name || ''),
             st ? `${esc(C.record(st))} · ${esc(C.ordinal(st.rank))} in ${esc(st.division || 'the league')}` : '',
@@ -547,12 +557,21 @@
         return `past-seasons/${name}.html?${u}`;
     };
     async function leagueView(team, sub, q) {
+        // the league server's own site: League's chips are the league pages (Scoreboard, Standings, Schedule, Playoffs,
+        // Activity; members-app.js leagueChips) and this page's own Achievements ... Settings
+        if (SERVER === 'same-origin' && window.FFL && FFL.leagueChips) {
+            if (!sub) { location.replace(FFL.leagueChips('', { leagueId: S.ctx.leagueId })[0].href); return ''; }
+            const chips = FFL.leagueChips(sub, { leagueId: S.ctx.leagueId, isCommish: C.isCommish() });
+            return `<div class="mtd-bar">${seg(chips.map(c => [c.key, c.label, c.href]), sub, 'mtd-full')}</div>` + await leagueSub(sub, q);
+        }
         const wk = S.ctx.league.current_week;
         const ext = (page, label, extra) => sitePage(page) ? [`x-${page}`, label, sitePage(page, extra)] : null;
-        const items = [ext('standings', 'Standings') || ['standings', 'Standings', href('league', 'standings')],
-            ext('schedule', 'Scoreboard', wk ? { week: wk } : {}) || ['scoreboard', 'Scoreboard', href('league', 'scoreboard')],
-            ext('playoff-bracket', 'Playoff Bracket') || ['bracket', 'Playoff Bracket', href('league', 'bracket')],
-            ['', 'Schedule', href('league')], ext('transactions', 'Recent Activity') || ['activity', 'Recent Activity', href('league', 'activity')],
+        // Scoreboard, Standings, Schedule, Playoffs and Activity first (the order of the league server's own League chips)
+        const items = [ext('schedule', 'Scoreboard', wk ? { week: wk } : {}) || ['scoreboard', 'Scoreboard', href('league', 'scoreboard')],
+            ext('standings', 'Standings') || ['standings', 'Standings', href('league', 'standings')],
+            ['', 'Schedule', href('league')],
+            ext('playoff-bracket', 'Playoffs') || ['bracket', 'Playoffs', href('league', 'bracket')],
+            ext('transactions', 'Activity') || ['activity', 'Activity', href('league', 'activity')],
             ['achievements', 'Achievements', href('league', 'achievements')], ['power', 'Power Rankings', href('league', 'power')],
             ext('draft', 'Draft Recap') || ['draft', 'Draft Recap', href('league', 'draft')], ['board', 'Message Board', href('league', 'board')], ['settings', 'Settings', href('league', 'settings')]];
         if (SERVER === 'same-origin' && C.isCommish()) items[items.length - 1] = ['x-settings', 'Settings', `members/commissioner.html?league=${S.ctx.leagueId}`];
@@ -705,7 +724,7 @@
     // ================================================================== events
     root.addEventListener('click', async e => {
         const go = e.target.closest('[data-go]');
-        if (go && root.contains(go)) { location.hash = go.dataset.go; return; }
+        if (go && root.contains(go)) { const to = go.dataset.go; if (to.startsWith('#')) location.hash = to; else location.href = to; return; }
         const el = e.target.closest('[data-act]');
         if (!el || !root.contains(el) || el.tagName === 'SELECT') return;
         if (await C.commonAction(el, root, route)) return;
