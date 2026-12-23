@@ -1,0 +1,544 @@
+/* Draft room, laid out like ESPN's and Sleeper's: a clock bar (who's on the clock, the countdown, your auto-pick), a
+   ticker of every pick, then tabs for Players, Queue, Board (Round view / Roster view), Pick History and Rules, with a
+   roster and position limits alongside. Polls the server every 2 seconds; the server owns the clock (this page only
+   counts down what it was told) and re-checks every pick. */
+(function () {
+    'use strict';
+    const { h, mount, get, post, put, del, panel, fmtTime, emptyBox, toast, run, posBadge, confirmDialog, nflTag } = FFL;
+
+    const POSITIONS = ['QB', 'RB', 'WR', 'TE', 'D/ST', 'K', 'P', 'HC'];
+    const FILTERS = [['', 'All'], ['QB', 'QB'], ['RB', 'RB'], ['WR', 'WR'], ['TE', 'TE'], ['FLEX', 'FLEX'], ['D/ST', 'D/ST'], ['K', 'K'], ['P', 'P'], ['HC', 'HC']];
+    const SLOT_ORDER = ['QB', 'RB', 'WR', 'TE', 'FLEX', 'D/ST', 'K', 'P', 'HC', 'BE'];
+    const TABS = [['players', 'Players'], ['rankings', 'My Rankings'], ['queue', 'Queue'], ['board', 'Board'], ['history', 'Pick History'], ['rules', 'Rules']];
+    const RANK_POS = [['', 'Overall'], ['QB', 'QB'], ['RB', 'RB'], ['WR', 'WR'], ['TE', 'TE'], ['D/ST', 'D/ST'], ['K', 'K'], ['P', 'P'], ['HC', 'HC']];
+    const posKey = (p) => String(p || '').replace('/', '');
+    const fmtClock = (s) => s === null || s === undefined ? '--:--' : String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+    const fmt1 = (n) => n === null || n === undefined ? '–' : Number(n).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const lastName = (n) => { const p = String(n || '').split(' '); return p.length > 1 ? p.slice(1).join(' ') : n; };
+    const firstName = (n) => { const p = String(n || '').split(' '); return p.length > 1 ? p[0] : ''; };
+
+    // opts.onPlayer(p): what a click on a player does (My Team opens its player modal); returns stop() for the poll timers
+    async function room(ctx, body, opts) {
+        opts = opts || {};
+        const id = ctx.leagueId, L = ctx.league;
+        const base = `/api/leagues/${id}/draft`;
+        let d = null;                    // last state from the server
+        let skew = 0;                    // server clock minus this browser's clock, ms
+        let picksSeen = -1;
+        let tab = FFL.store.get('ffl.draft.tab') || 'players';
+        let boardView = FFL.store.get('ffl.draft.board') || 'round';
+        let rosterTeam = null;           // team shown in the roster column (default: yours)
+        const filters = { q: '', position: '' };
+        let pool = [], poolLimit = 100, poolMore = false;
+        let timer = null, ticker = null;
+
+        const el = {
+            clock: h('div', { class: 'dr-clockbar' }), strip: h('div', { class: 'dr-strip' }), setup: h('div', {}),
+            tabs: h('div', { class: 'dr-tabs', role: 'tablist' }), main: h('div', { class: 'dr-main' }), side: h('aside', { class: 'dr-side' }),
+        };
+        const clockText = h('div', { class: 'dr-time' }, '--:--');
+
+        // -- loading ---------------------------------------------------------------------------------------------------
+
+        const made = (s) => s.picks.filter((p) => p.player).length;
+        const stop = () => { clearInterval(timer); clearInterval(ticker); };
+        // a player's name: opens the player modal when the host page gives one
+        // a whole row opens the player's details (its buttons, inputs and drag grip keep their own jobs)
+        const rowOpen = (p, cls) => {
+            const a = { class: [cls, p && opts.onPlayer ? 'dr-row-open' : ''].filter(Boolean).join(' ') };
+            if (p && opts.onPlayer) a.onclick = (e) => { if (!e.target.closest('button, input, select, a, label, .grip')) opts.onPlayer(p, actionsFor(p)); };
+            return a;
+        };
+        const pname = (p) => opts.onPlayer ? h('button', { type: 'button', class: 'pname dr-plink', onclick: () => opts.onPlayer(p, actionsFor(p)) }, p.name) : h('span', { class: 'pname' }, p.name);
+        // the modal's buttons for a player: Draft when you (or the commissioner) are on the clock, and the queue toggle
+        function actionsFor(p) {
+            if (!d || d.status === 'complete' || d.picks.some((x) => x.player && x.player.player_id === p.player_id)) return [];
+            const qIds = d.my_queue.map((q) => q.player_id), inQ = qIds.includes(p.player_id), out = [];
+            if (canPick()) out.push({ label: 'Draft', kind: 'primary', run: () => draft(null, p) });
+            if (d.my_team_id) out.push({ label: inQ ? 'Remove from queue' : 'Add to queue', run: () => setQueue(inQ ? qIds.filter((x) => x !== p.player_id) : qIds.concat(p.player_id)) });
+            return out;
+        }
+        const teamOf = (tid) => d.order.find((o) => o.team_id === tid);
+        const n = () => d.order.length;
+        const pickLabel = (p) => p.round + '.' + String(((p.pick_no - 1) % n()) + 1).padStart(2, '0');
+        const isMine = (tid) => tid === d.my_team_id;
+        const canPick = () => d && d.status === 'live' && d.on_the_clock && (isMine(d.on_the_clock.team_id) || ctx.isCommish);
+
+        async function poll() {
+            try {
+                const next = await get(base);
+                skew = new Date(next.server_time).getTime() - Date.now();
+                const sig = (s) => [s.status, made(s), JSON.stringify(s.my_queue), JSON.stringify(s.order), s.rounds,
+                    s.on_the_clock && s.on_the_clock.pick_no, JSON.stringify(s.my_auto_pick)].join('|');
+                const changed = !d || sig(next) !== sig(d);
+                d = next;
+                if (rosterTeam === null) rosterTeam = d.my_team_id || (d.order[0] && d.order[0].team_id);
+                drawClock();
+                if (changed) { drawStrip(); drawSetup(); drawSide(); }
+                if (made(d) !== picksSeen) { picksSeen = made(d); await loadPool(); }   // redraws the main area
+                else if (changed) drawMain();
+                if (d.status === 'complete') stop();
+            } catch (e) {
+                if (e.status === 404 && /no draft/i.test(e.message)) { stop(); noDraft(); return; }
+                if (e.status === 0) { mount(el.clock, h('div', { class: 'banner bad' }, e.message)); return; }
+                FFL.fail(e);
+            }
+        }
+
+        async function loadPool() {
+            const params = (extra) => new URLSearchParams({ limit: poolLimit + 1, ...(filters.q ? { q: filters.q } : {}), ...extra });
+            let rows;
+            if (filters.position === 'FLEX') {
+                // FLEX: the league's FLEX positions together, in overall order
+                const all = await Promise.all(String(L.flex_positions || 'RB,WR,TE').split(',').map((x) => get(`${base}/players?${params({ position: x })}`)));
+                rows = all.flatMap((r) => r.players).sort((a, b) => (a.overall_rank || 1e9) - (b.overall_rank || 1e9) || a.name.localeCompare(b.name));
+            } else {
+                rows = (await get(`${base}/players?${params(filters.position ? { position: filters.position } : {})}`)).players;
+            }
+            poolMore = rows.length > poolLimit;
+            pool = rows.slice(0, poolLimit);
+            drawMain();
+        }
+
+        function noDraft() {
+            mount(el.clock); mount(el.strip); mount(el.tabs); mount(el.side);
+            el.clock.className = el.strip.className = '';
+            el.side.hidden = true;
+            el.tabs.hidden = true;
+            const layout = el.main.closest('.dr-layout');
+            if (layout) layout.classList.add('single');
+            if (ctx.isCommish && L.status === 'predraft') {
+                const rounds = h('input', { type: 'number', min: 1, max: 30, value: L.roster_slots.filter((s) => s.slot !== 'IR').reduce((a, s) => a + s.count, 0) });
+                const secs = h('input', { type: 'number', min: 10, max: 3600, value: 90 });
+                const when = h('input', { type: 'datetime-local' });
+                mount(el.main, panel('Set up the draft', h('div', { class: 'stack' },
+                    h('p', { class: 'muted' }, 'A snake draft: the order reverses every round. When a manager runs out of time the clock picks for them (their queue first, then the best player available).'),
+                    h('div', { class: 'form-grid' }, h('label', { class: 'field' }, 'Rounds', rounds), h('label', { class: 'field' }, 'Seconds per pick', secs),
+                        h('label', { class: 'field' }, 'Draft time (optional)', when)),
+                    h('div', {}, h('button', { class: 'btn primary', type: 'button', onclick: (e) => run(e.target, async () => {
+                        await post(base, { rounds: Number(rounds.value), seconds_per_pick: Number(secs.value), scheduled_at: when.value ? new Date(when.value).toISOString() : null });
+                        window.location.reload();
+                    }) }, 'Create draft')))));
+            } else if (L.status === 'in_season' || L.status === 'complete') {
+                mount(el.main, panel('Draft', emptyBox('This season is under way.' + (ctx.isCommish ? ' Start next season from Manage League to set up a new draft.' : ''))));
+            } else {
+                mount(el.main, panel('Draft', emptyBox('The commissioner hasn\'t set up the draft yet.')));
+            }
+            if (ctx.teamId && L.status === 'predraft') el.main.appendChild(panel('My Rankings', rankingsView()));
+        }
+
+        // -- my rankings: your own pre-draft board, overall and by position (the auto-pick uses it after your queue) -----------
+
+        const rk = { list: null, custom: false, pos: '', saving: null, box: null };
+        function rankingsView() {
+            const box = h('div', { class: 'stack gap-sm dr-rk' }, h('div', { class: 'hp-loading' }, 'Loading your rankings...'));
+            rk.box = box;
+            (rk.list ? Promise.resolve() : loadRankings()).then(drawRankings).catch((e) => mount(box, emptyBox(e.message || String(e))));
+            return box;
+        }
+        async function loadRankings() {
+            const r = await get(`/api/leagues/${id}/draft/rankings`);
+            rk.list = r.players; rk.custom = r.custom;
+        }
+        function saveRankings() {
+            clearTimeout(rk.saving);
+            rk.saving = setTimeout(async () => {
+                try { const r = await put(`/api/leagues/${id}/draft/rankings`, { player_ids: rk.list.map((p) => p.player_id) }); rk.list = r.players; rk.custom = true; drawRankings(); if (d) await poll(); }
+                catch (e) { FFL.fail(e); }
+            }, 400);
+        }
+        // move inside the current view: the overall view moves the player; a position view only swaps places among that
+        // position's players, so the other positions keep their overall spots
+        function moveRanked(from, to) {
+            const view = rk.list.filter((p) => !rk.pos || p.position === rk.pos);
+            if (to < 0 || to >= view.length || from === to) return;
+            const order = view.slice(); const [m] = order.splice(from, 1); order.splice(to, 0, m);
+            if (!rk.pos) rk.list = order;
+            else { let i = 0; rk.list = rk.list.map((p) => p.position === rk.pos ? order[i++] : p); }
+            const seen = {};
+            rk.list.forEach((p, i) => { p.rank = i + 1; seen[p.position] = (seen[p.position] || 0) + 1; p.pos_rank = seen[p.position]; });
+            drawRankings(); saveRankings();
+        }
+        function drawRankings() {
+            if (!rk.box) return;
+            const view = rk.list.filter((p) => !rk.pos || p.position === rk.pos);
+            const seg = h('div', { class: 'dr-seg' }, RANK_POS.map(([v, l]) => h('button', { type: 'button', class: v === rk.pos ? 'on' : '', onclick: () => { rk.pos = v; drawRankings(); } }, l)));
+            const reset = h('button', { class: 'btn small', type: 'button', disabled: !rk.custom, onclick: (e) => run(e.target, async () => {
+                if (!(await confirmDialog('Go back to the league\'s default ranking? Your order is cleared.', 'Reset', true))) return;
+                const r = await del(`/api/leagues/${id}/draft/rankings`); rk.list = r.players; rk.custom = false; drawRankings(); if (d) await poll(); }) }, 'Reset to default');
+            let dragFrom = null;
+            const rows = view.map((p, i) => {
+                const num = h('input', { type: 'number', class: 'dr-rk-num', min: 1, max: view.length, value: i + 1, 'aria-label': 'Rank',
+                    onchange: (e) => moveRanked(i, Math.max(1, Math.min(view.length, Number(e.target.value) || i + 1)) - 1) });
+                const tr = h('tr', { draggable: 'true', ...rowOpen(p, p.drafted ? 'dr-rk-gone' : '') },
+                    h('td', { class: 'num' }, num),
+                    h('td', { class: 'num muted' }, rk.pos ? (p.rank) : (p.position + p.pos_rank)),
+                    h('td', { class: 'hp-left dr-rk-pl' }, posBadge(p.position), ' ', pname(p), h('span', { class: 'muted small' }, ' ' + (p.nfl_team || 'FA') + (p.drafted ? ' · drafted' : ''))),
+                    h('td', { class: 'num' }, fmt1(p.pts_per_season)), h('td', { class: 'num' }, fmt1(p.avg_per_game)), h('td', { class: 'num muted' }, fmt1(p.games_per_season)),
+                    h('td', { class: 'num muted' }, p.default_rank || '–'),
+                    h('td', { class: 'num nowrap' },
+                        h('button', { class: 'btn tiny', type: 'button', disabled: i === 0, onclick: () => moveRanked(i, 0) }, 'Top'), ' ',
+                        h('button', { class: 'btn tiny', type: 'button', disabled: i === 0, onclick: () => moveRanked(i, i - 1) }, '↑'), ' ',
+                        h('button', { class: 'btn tiny', type: 'button', disabled: i === view.length - 1, onclick: () => moveRanked(i, i + 1) }, '↓')));
+                tr.addEventListener('dragstart', () => { dragFrom = i; tr.classList.add('dragging'); });
+                tr.addEventListener('dragend', () => tr.classList.remove('dragging'));
+                tr.addEventListener('dragover', (e) => { e.preventDefault(); tr.classList.add('drop-over'); });
+                tr.addEventListener('dragleave', () => tr.classList.remove('drop-over'));
+                tr.addEventListener('drop', (e) => { e.preventDefault(); if (dragFrom !== null) moveRanked(dragFrom, i); dragFrom = null; });
+                return tr;
+            });
+            const table = FFL.tableOf([{ label: 'Rank', num: true, w: '72px' }, { label: rk.pos ? 'Overall' : 'Pos', num: true, w: '60px' }, 'Player',
+                { label: 'Pts/Szn', num: true, w: '70px' }, { label: 'Avg/G', num: true, w: '62px' }, { label: 'G/Szn', num: true, w: '62px' },
+                { label: 'League', num: true, w: '64px' }, { label: '', w: '128px' }], rows);
+            table.classList.add('dr-scroll', 'dr-poolwrap');
+            mount(rk.box,
+                h('div', { class: 'dr-filters' }, seg, h('span', { class: 'dr-rk-state muted small' }, rk.custom ? 'Your order' : 'League default'), reset),
+                view.length ? table : emptyBox('Nobody at this position.'),
+                h('p', { class: 'small muted' }, 'Drag a row, type a rank, or use Top / arrows. A position view only reorders that position; everyone else keeps their place. When your clock runs out, your queue is used first, then this board.'));
+        }
+
+        // -- clock bar ------------------------------------------------------------------------------------------------------
+
+        function secondsLeft() {
+            if (!d || !d.on_the_clock) return null;
+            if (d.status === 'live') return Math.max((new Date(d.on_the_clock.deadline).getTime() - (Date.now() + skew)) / 1000, 0);
+            return d.on_the_clock.seconds_left;
+        }
+
+        function tick() {
+            const s = d.status === 'setup' ? d.seconds_per_pick : secondsLeft();
+            clockText.textContent = fmtClock(s);
+            el.clock.classList.toggle('low', d.status === 'live' && s !== null && s <= 10);
+        }
+
+        function ctlButton(label, path, cls) {
+            return h('button', { class: 'btn small ' + (cls || ''), type: 'button', onclick: (e) => run(e.target, async () => { await post(`${base}/${path}`); await poll(); }) }, label);
+        }
+
+        async function undo(e) {
+            if (!(await confirmDialog('Take back the most recent pick? The clock restarts for that pick.', 'Undo pick', true))) return;
+            await run(e.target, async () => { const r = await post(`${base}/undo`); toast('Pick ' + r.undone + ' undone', 'good'); await poll(); });
+        }
+
+        function drawClock() {
+            const oc = d.on_the_clock;
+            const mineOn = oc && isMine(oc.team_id) && d.status === 'live';
+            const t = oc ? teamOf(oc.team_id) : null;
+            el.clock.className = 'dr-clockbar' + (mineOn ? ' mine' : '') + (d.status === 'paused' ? ' paused' : '');
+            let headline;
+            if (d.status === 'setup') headline = d.scheduled_at ? 'Draft starts ' + fmtTime(d.scheduled_at) : 'Waiting for the commissioner to start the draft';
+            else if (d.status === 'complete') headline = 'The draft is complete';
+            else if (d.status === 'paused') headline = 'Draft paused · ' + (t ? t.name : '') + ' is up';
+            else headline = mineOn ? 'You are on the clock!' : 'On the clock: ' + (t ? t.name : '');
+            const ctl = [];
+            if (ctx.isCommish) {
+                if (d.status === 'setup') ctl.push(ctlButton('Start draft', 'start', 'primary'));
+                if (d.status === 'live') ctl.push(ctlButton('Pause', 'pause'));
+                if (d.status === 'paused') ctl.push(ctlButton('Resume', 'resume', 'primary'));
+                if (d.status === 'live' || d.status === 'paused') ctl.push(h('button', { class: 'btn small danger', type: 'button', onclick: undo }, 'Undo pick'));
+            }
+            const auto = d.my_auto_pick;
+            mount(el.clock,
+                h('div', { class: 'dr-cb-left' },
+                    h('div', { class: 'dr-cb-round' }, oc ? 'Round ' + oc.round : d.status === 'complete' ? 'Final' : 'Round 1'),
+                    h('div', { class: 'dr-cb-pick' }, oc ? 'Pick ' + pickLabel(oc) + ' · #' + oc.pick_no + ' of ' + d.picks.length : d.rounds + ' rounds · ' + n() + ' teams')),
+                h('div', { class: 'dr-cb-mid' },
+                    h('div', { class: 'dr-cb-head' }, headline),
+                    d.status !== 'complete' ? clockText : null,
+                    auto && d.status !== 'complete' ? h('div', { class: 'dr-cb-auto' }, 'Your auto pick would be ', h('b', {}, auto.name + ', ' + auto.position + (auto.nfl_team ? ', ' + auto.nfl_team : ''))) : null),
+                h('div', { class: 'dr-cb-right' }, ctl, d.status === 'complete' ? h('a', { class: 'btn small primary', href: FFL.pageUrl('lineup.html') }, 'Go to My Team') : null));
+            tick();
+        }
+
+        // -- pick ticker -----------------------------------------------------------------------------------------------------
+
+        function drawStrip() {
+            el.strip.className = 'dr-strip';
+            const cards = [];
+            const cur = d.on_the_clock ? d.on_the_clock.pick_no : null;
+            let curEl = null;
+            for (const p of d.picks) {
+                if ((p.pick_no - 1) % n() === 0) cards.push(h('div', { class: 'dr-tk-round' }, h('span', {}, 'Round'), h('b', {}, p.round)));
+                const t = teamOf(p.team_id);
+                const isCur = p.pick_no === cur;
+                let card;
+                if (p.player) {
+                    card = h('div', { class: 'dr-tk pc-' + posKey(p.player.position) + (isMine(p.team_id) ? ' me' : '') + (opts.onPlayer ? ' dr-open' : ''), title: p.player.name + ' – ' + (t ? t.name : ''),
+                        onclick: opts.onPlayer ? ((pl) => () => opts.onPlayer(pl, actionsFor(pl)))(p.player) : null },
+                        h('div', { class: 'dr-tk-top' }, (firstName(p.player.name) ? firstName(p.player.name).charAt(0) + '. ' : '') + lastName(p.player.name)),
+                        h('div', { class: 'dr-tk-mid' }, posBadge(p.player.position), h('span', { class: 'muted' }, p.player.nfl_team || '')),
+                        h('div', { class: 'dr-tk-team' }, t ? t.name : ''));
+                } else {
+                    card = h('div', { class: 'dr-tk open' + (isCur ? ' cur' : '') + (isMine(p.team_id) ? ' me' : '') },
+                        h('div', { class: 'dr-tk-top' }, 'Pick ' + (((p.pick_no - 1) % n()) + 1) + ' (' + p.pick_no + ')'),
+                        isCur && canPick() ? h('div', { class: 'dr-tk-mid' }, h('button', { class: 'btn tiny primary', type: 'button', onclick: () => setTab('players') }, 'Make pick'))
+                            : h('div', { class: 'dr-tk-mid' }, t && t.logo ? h('img', { src: FFL.asset(t.logo), alt: '', class: 'dr-tk-logo' }) : null),
+                        h('div', { class: 'dr-tk-team' }, t ? t.name : ''));
+                }
+                if (isCur) curEl = card;
+                cards.push(card);
+            }
+            mount(el.strip, h('div', { class: 'dr-strip-track' }, cards));
+            // keep the pick on the clock in view, with a few picks of history to its left
+            const anchor = curEl || (d.status === 'complete' ? cards[cards.length - 1] : null);
+            if (anchor) requestAnimationFrame(() => { el.strip.scrollLeft = Math.max(anchor.offsetLeft - 3 * anchor.offsetWidth, 0); });
+        }
+
+        // -- commissioner setup ---------------------------------------------------------------------------------------------
+
+        function drawSetup() {
+            if (!ctx.isCommish || d.status !== 'setup') { mount(el.setup); return; }
+            const order = d.order.map((o) => o.team_id);
+            const rows = d.order.map((o, i) => h('tr', {}, h('td', { class: 'num' }, i + 1), h('td', {}, FFL.teamCell(o)), h('td', { class: 'num nowrap' },
+                h('button', { class: 'btn tiny', type: 'button', disabled: i === 0, onclick: () => reorder(order, i, -1) }, '↑'), ' ',
+                h('button', { class: 'btn tiny', type: 'button', disabled: i === order.length - 1, onclick: () => reorder(order, i, 1) }, '↓'))));
+            const rounds = h('input', { type: 'number', min: 1, max: 30, value: d.rounds });
+            const secs = h('input', { type: 'number', min: 10, max: 3600, value: d.seconds_per_pick });
+            mount(el.setup, h('div', { class: 'grid cols-2 dr-setup' },
+                panel('Draft order', FFL.tableOf([{ label: '#', w: '48px' }, 'Team', { label: '', w: '96px' }], rows),
+                    [h('button', { class: 'btn small', type: 'button', onclick: (e) => run(e.target, async () => { await post(`${base}/randomize`, {}); await poll(); }) }, 'Randomize')]),
+                panel('Settings', h('div', { class: 'stack' }, h('div', { class: 'form-grid' }, h('label', { class: 'field' }, 'Rounds', rounds), h('label', { class: 'field' }, 'Seconds per pick', secs)),
+                    h('div', {}, h('button', { class: 'btn', type: 'button', onclick: (e) => run(e.target, async () => {
+                        await put(`${base}/settings`, { rounds: Number(rounds.value), seconds_per_pick: Number(secs.value) }); toast('Settings saved', 'good'); await poll();
+                    }) }, 'Save settings')),
+                    h('p', { class: 'small muted' }, 'Start the draft from the bar at the top when everyone is ready.')))));
+        }
+
+        async function reorder(order, i, dir) {
+            const o = order.slice(); [o[i], o[i + dir]] = [o[i + dir], o[i]];
+            try { await put(`${base}/order`, { team_ids: o }); await poll(); } catch (e) { FFL.fail(e); }
+        }
+
+        // -- tabs ------------------------------------------------------------------------------------------------------------
+
+        function setTab(k) { tab = k; FFL.store.set('ffl.draft.tab', k); drawMain(); }
+
+        function drawTabs() {
+            mount(el.tabs, TABS.map(([k, label]) => h('button', { type: 'button', role: 'tab', class: 'dr-tab' + (k === tab ? ' active' : ''), onclick: () => setTab(k) },
+                label, k === 'queue' && d.my_queue.length ? h('span', { class: 'dr-count' }, d.my_queue.length) : null)));
+        }
+
+        function drawMain() {
+            if (!d) return;
+            drawTabs();
+            const views = { players: playersView, rankings: () => rankingsView(), queue: queueView, board: boardView === 'roster' ? rosterBoard : roundBoard, history: historyView, rules: rulesView };
+            const keep = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('dr-search');
+            const scrollers = [...el.main.querySelectorAll('.dr-scroll')].map((x) => [x.scrollLeft, x.scrollTop]);
+            mount(el.main, (views[tab] || playersView)());
+            [...el.main.querySelectorAll('.dr-scroll')].forEach((x, i) => { if (scrollers[i]) { x.scrollLeft = scrollers[i][0]; x.scrollTop = scrollers[i][1]; } });
+            if (keep) { const s = el.main.querySelector('.dr-search'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
+        }
+
+        // -- players -----------------------------------------------------------------------------------------------------------
+
+        async function draft(b, p) {
+            const forTeam = ctx.isCommish && !isMine(d.on_the_clock.team_id) ? ' for ' + teamOf(d.on_the_clock.team_id).name : '';
+            if (!(await confirmDialog('Draft ' + p.name + ' (' + p.position + (p.nfl_team ? ', ' + p.nfl_team : '') + ')' + forTeam + '?', 'Draft'))) return;
+            await run(b, async () => { await post(`${base}/pick`, { player_id: p.player_id }); toast(p.name + ' drafted', 'good'); await poll(); });
+        }
+
+        async function setQueue(ids) {
+            try { const r = await put(`${base}/teams/${d.my_team_id}/queue`, { player_ids: ids }); d.my_queue = r.queue; drawMain(); }
+            catch (e) { FFL.fail(e); }
+        }
+
+        function playersView() {
+            const inQ = new Set(d.my_queue.map((q) => q.player_id));
+            const qIds = d.my_queue.map((q) => q.player_id);
+            const search = h('input', { type: 'search', class: 'dr-search', placeholder: 'Search players', value: filters.q, 'aria-label': 'Search players' });
+            let t = null;
+            search.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { filters.q = search.value.trim(); poolLimit = 100; loadPool().catch(FFL.fail); }, 250); });
+            const seg = h('div', { class: 'dr-seg' }, FILTERS.map(([v, l]) => h('button', { type: 'button', class: v === filters.position ? 'on' : '',
+                onclick: () => { filters.position = v; poolLimit = 100; loadPool().catch(FFL.fail); } }, l)));
+            const rows = pool.map((p) => h('tr', rowOpen(p, inQ.has(p.player_id) ? 'queued' : ''),
+                h('td', { class: 'num muted' }, p.overall_rank || '–'),
+                h('td', { class: 'hp-left dr-rk-pl' }, posBadge(p.position), ' ', pname(p), h('span', { class: 'muted small' }, ' ' + (p.nfl_team || 'FA')),
+                    p.injury_status && !/ACTIVE/i.test(p.injury_status) ? h('span', { class: 'inj' + (/QUEST|DOUBT/i.test(p.injury_status) ? ' q' : '') }, String(p.injury_status).replace(/_/g, ' ').slice(0, 3)) : null),
+                h('td', { class: 'num muted' }, p.pos_rank ? p.position + p.pos_rank : '–'),
+                h('td', { class: 'num' }, fmt1(p.pts_per_season)),
+                h('td', { class: 'num' }, fmt1(p.avg_per_game)),
+                h('td', { class: 'num muted' }, fmt1(p.games_per_season)),
+                h('td', { class: 'num' }, p.points === null || p.points === undefined ? '–' : (p.score > 0 ? '+' : '') + fmt1(p.score)),
+                h('td', { class: 'num nowrap' },
+                    d.my_team_id && d.status !== 'complete' ? h('button', { class: 'btn tiny', type: 'button', title: inQ.has(p.player_id) ? 'Remove from queue' : 'Add to queue',
+                        onclick: () => setQueue(inQ.has(p.player_id) ? qIds.filter((x) => x !== p.player_id) : qIds.concat(p.player_id)) },
+                    inQ.has(p.player_id) ? '− Queue' : '+ Queue') : null, ' ',
+                    canPick() ? h('button', { class: 'btn tiny primary', type: 'button', onclick: (e) => draft(e.target, p) }, 'Draft') : null)));
+            const table = FFL.tableOf([{ label: 'Rk', num: true, w: '44px' }, 'Player', { label: 'Pos rk', num: true, w: '60px' },
+                { label: 'Pts/Szn', num: true, w: '70px' }, { label: 'Avg/G', num: true, w: '62px' }, { label: 'G/Szn', num: true, w: '62px' }, { label: 'Value', num: true, w: '62px' },
+                { label: '', w: '150px' }], rows);
+            table.classList.add('dr-scroll', 'dr-poolwrap');
+            table.querySelector('table').classList.add('dr-pool');
+            return h('div', { class: 'stack gap-sm' },
+                h('div', { class: 'dr-filters' }, search, seg),
+                pool.length ? table : emptyBox('No players match.'),
+                poolMore ? h('div', { class: 'center' }, h('button', { class: 'btn small', type: 'button', onclick: (e) => run(e.target, async () => { poolLimit += 100; await loadPool(); }) }, 'Show more')) : null,
+                h('p', { class: 'small muted' }, 'Pts/Szn, Avg/G and G/Szn are career numbers since 2011 in this league\'s scoring' + (opts.onPlayer ? '; click a player for each season' : '') + '. Rk and Value compare each player with a replacement-level starter at his position, so a top QB doesn\'t automatically outrank a top RB.'));
+        }
+
+        // -- queue -------------------------------------------------------------------------------------------------------------
+
+        function queueView() {
+            if (!d.my_team_id) return emptyBox('Only managers have a queue.');
+            const ids = d.my_queue.map((q) => q.player_id);
+            if (!ids.length) return emptyBox('Your queue is empty. Add players from the Players tab; when your clock runs out, the first one still available is picked for you.');
+            let dragFrom = null;
+            const rows = d.my_queue.map((q, i) => {
+                const tr = h('tr', { draggable: 'true', ...rowOpen(q) },
+                    h('td', { class: 'num muted' }, h('span', { class: 'grip' }, '⠇⠇'), ' ', i + 1),
+                    h('td', { class: 'hp-left' }, pname(q)),
+                    h('td', {}, posBadge(q.position)), h('td', {}, nflTag(q.nfl_team)),
+                    h('td', { class: 'num nowrap' },
+                        h('button', { class: 'btn tiny', type: 'button', disabled: i === 0, onclick: () => { const x = ids.slice(); [x[i], x[i - 1]] = [x[i - 1], x[i]]; setQueue(x); } }, '↑'), ' ',
+                        h('button', { class: 'btn tiny', type: 'button', disabled: i === ids.length - 1, onclick: () => { const x = ids.slice(); [x[i], x[i + 1]] = [x[i + 1], x[i]]; setQueue(x); } }, '↓'), ' ',
+                        h('button', { class: 'btn tiny danger', type: 'button', onclick: () => setQueue(ids.filter((x) => x !== q.player_id)) }, 'Remove'), ' ',
+                        canPick() && isMine(d.on_the_clock.team_id) ? h('button', { class: 'btn tiny primary', type: 'button', onclick: (e) => draft(e.target, q) }, 'Draft') : null));
+                tr.addEventListener('dragstart', () => { dragFrom = i; tr.classList.add('dragging'); });
+                tr.addEventListener('dragend', () => tr.classList.remove('dragging'));
+                tr.addEventListener('dragover', (e) => { e.preventDefault(); tr.classList.add('drop-over'); });
+                tr.addEventListener('dragleave', () => tr.classList.remove('drop-over'));
+                tr.addEventListener('drop', (e) => { e.preventDefault(); if (dragFrom === null || dragFrom === i) return; const x = ids.slice(); const [m] = x.splice(dragFrom, 1); x.splice(i, 0, m); setQueue(x); });
+                return tr;
+            });
+            const table = FFL.tableOf([{ label: '#', num: true, w: '64px' }, 'Player', { label: 'Pos', w: '58px' }, { label: 'Team', w: '78px' }, { label: '', w: '250px' }], rows);
+            table.querySelector('table').classList.add('dr-queue');
+            return h('div', { class: 'stack gap-sm' }, table, h('p', { class: 'small muted' }, 'Drag to reorder. Your auto pick takes the first player here who is still available and fits your roster.'));
+        }
+
+        // -- board: round view and roster view ---------------------------------------------------------------------------
+
+        function boardSwitch() {
+            return h('div', { class: 'dr-seg dr-boardseg' }, [['round', 'Round view'], ['roster', 'Roster view']].map(([k, l]) =>
+                h('button', { type: 'button', class: k === boardView ? 'on' : '', onclick: () => { boardView = k; FFL.store.set('ffl.draft.board', k); drawMain(); } }, l)));
+        }
+
+        function boardHead() {
+            return d.order.map((o) => h('div', { class: 'dr-bh' + (isMine(o.team_id) ? ' me' : '') + (d.on_the_clock && d.on_the_clock.team_id === o.team_id ? ' cur' : ''), title: o.name },
+                o.logo ? h('img', { src: FFL.asset(o.logo), alt: '' }) : null, h('span', {}, o.name)));
+        }
+
+        function playerCell(label, p, extra) {
+            const pl = p && p.player;
+            const open = pl && opts.onPlayer ? { onclick: () => opts.onPlayer(pl, actionsFor(pl)), role: 'button', tabindex: '0' } : {};
+            return h('div', { class: 'dr-cell' + (pl ? ' pc-' + posKey(pl.position) : '') + (pl && opts.onPlayer ? ' dr-open' : '') + (extra || ''), ...open },
+                h('div', { class: 'dr-cell-top' }, h('span', {}, pl ? pl.position : label.slot || ''), h('span', {}, label.pick || '')),
+                pl ? h('div', { class: 'dr-cell-name' }, h('span', {}, firstName(pl.name)), h('b', {}, lastName(pl.name))) : h('div', { class: 'dr-cell-name' }),
+                pl ? h('div', { class: 'dr-cell-foot' }, (pl.nfl_team || '') + (p.auto ? ' · auto' : '')) : null);
+        }
+
+        function roundBoard() {
+            const cols = n();
+            const grid = h('div', { class: 'dr-board', style: { gridTemplateColumns: `repeat(${cols}, 150px)` } }, boardHead());
+            const byNo = {}; for (const p of d.picks) byNo[p.pick_no] = p;
+            for (let r = 1; r <= d.rounds; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const slot = r % 2 ? c : cols - 1 - c;               // snake: even rounds run right to left
+                    const p = byNo[(r - 1) * cols + slot + 1];
+                    if (!p) { grid.appendChild(h('div', { class: 'dr-cell' })); continue; }
+                    const cur = d.on_the_clock && d.on_the_clock.pick_no === p.pick_no;
+                    grid.appendChild(playerCell({ pick: pickLabel(p) }, p, (cur ? ' cur' : '') + (isMine(p.team_id) ? ' me' : '')));
+                }
+            }
+            return h('div', { class: 'stack gap-sm' }, boardSwitch(), h('div', { class: 'dr-board-wrap dr-scroll' }, grid));
+        }
+
+        function rosterBoard() {
+            const cols = n();
+            const grid = h('div', { class: 'dr-board', style: { gridTemplateColumns: `52px repeat(${cols}, 150px)` } }, h('div', { class: 'dr-bh dr-slothead' }), boardHead());
+            const pickOf = {}; for (const p of d.picks) if (p.player) pickOf[p.player.player_id] = p;
+            const placed = {};                                   // team -> slot -> [pick]
+            for (const o of d.order) {
+                placed[o.team_id] = {};
+                for (const e of (d.rosters[String(o.team_id)] || [])) {
+                    const p = pickOf[e.player_id];
+                    if (p) (placed[o.team_id][e.slot] = placed[o.team_id][e.slot] || []).push(p);
+                }
+                for (const s of Object.values(placed[o.team_id])) s.sort((a, b) => a.pick_no - b.pick_no);
+            }
+            for (const slot of SLOT_ORDER) {
+                for (let i = 0; i < (d.slots[slot] || 0); i++) {
+                    grid.appendChild(h('div', { class: 'dr-slotlabel' }, slot === 'BE' ? 'BN' : slot));
+                    for (const o of d.order) {
+                        const p = (placed[o.team_id][slot] || [])[i];
+                        grid.appendChild(playerCell({ slot: slot === 'BE' ? 'BN' : slot, pick: p ? pickLabel(p) : '' }, p, isMine(o.team_id) ? ' me' : ''));
+                    }
+                }
+            }
+            return h('div', { class: 'stack gap-sm' }, boardSwitch(), h('div', { class: 'dr-board-wrap dr-scroll' }, grid),
+                h('p', { class: 'small muted' }, 'Each team\'s players in the lineup slot they would start in right now (best players start; the rest are on the bench).'));
+        }
+
+        // -- pick history ---------------------------------------------------------------------------------------------------
+
+        function historyView() {
+            const done = d.picks.filter((p) => p.player).reverse();
+            if (!done.length) return emptyBox('No picks yet.');
+            const rows = done.map((p) => {
+                const t = teamOf(p.team_id);
+                return h('tr', rowOpen(p.player, isMine(p.team_id) ? 'mine' : ''),
+                    h('td', { class: 'num' }, pickLabel(p)), h('td', { class: 'num muted' }, p.pick_no),
+                    h('td', { class: 'hp-left' }, pname(p.player)), h('td', {}, posBadge(p.player.position)), h('td', {}, nflTag(p.player.nfl_team)),
+                    h('td', { class: 'hp-left' }, t ? FFL.teamCell(t, { owner: false }) : ''), h('td', {}, p.auto ? h('span', { class: 'pill warn' }, 'Auto') : ''),
+                    h('td', { class: 'small muted' }, p.picked_at ? new Date(p.picked_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : ''));
+            });
+            return FFL.tableOf([{ label: 'Pick', num: true, w: '64px' }, { label: '#', num: true, w: '52px' }, 'Player', { label: 'Pos', w: '58px' }, { label: 'NFL', w: '78px' },
+                { label: 'Team', w: '240px' }, { label: '', w: '70px' }, { label: 'Time', w: '86px' }], rows);
+        }
+
+        // -- rules -----------------------------------------------------------------------------------------------------------
+
+        function rulesView() {
+            const slotText = SLOT_ORDER.filter((s) => d.slots[s]).map((s) => d.slots[s] + ' ' + (s === 'BE' ? 'bench' : s)).join(', ');
+            const lim = Object.entries(d.position_limits).map(([p, x]) => p + ' ' + x).join(', ');
+            return h('div', { class: 'grid cols-2' },
+                panel('This draft', h('div', { class: 'stack gap-sm small' },
+                    h('div', {}, h('b', {}, 'Format: '), 'snake – the order reverses every round'),
+                    h('div', {}, h('b', {}, 'Rounds: '), d.rounds + ' (' + d.picks.length + ' picks)'),
+                    h('div', {}, h('b', {}, 'Pick clock: '), d.seconds_per_pick + ' seconds'),
+                    d.scheduled_at ? h('div', {}, h('b', {}, 'Scheduled: '), fmtTime(d.scheduled_at)) : null,
+                    h('div', {}, h('b', {}, 'Roster: '), slotText),
+                    h('div', {}, h('b', {}, 'Position limits: '), lim || 'none'))),
+                panel('Auto pick', h('div', { class: 'stack gap-sm small' },
+                    h('p', {}, 'When the clock runs out, the team\'s queue is used first: the first queued player who is still available and fits the roster.'),
+                    h('p', {}, 'With an empty queue, the best-ranked player who fits is taken. Late in the draft it only takes positions the team still needs to fill a starting slot, so nobody finishes without a kicker.'),
+                    h('p', {}, 'The commissioner can pause the draft, pick for any team, and undo the last pick.'))));
+        }
+
+        // -- roster column ----------------------------------------------------------------------------------------------------
+
+        function drawSide() {
+            if (!d.order.length) { mount(el.side); return; }
+            const sel = h('select', { 'aria-label': 'Team', onchange: () => { rosterTeam = Number(sel.value); drawSide(); } },
+                d.order.map((o) => h('option', { value: o.team_id, selected: o.team_id === rosterTeam }, o.name + (isMine(o.team_id) ? ' (you)' : ''))));
+            const pickOf = {}; for (const p of d.picks) if (p.player) pickOf[p.player.player_id] = p;
+            const entries = (d.rosters[String(rosterTeam)] || []).map((e) => ({ ...e, pick: pickOf[e.player_id] })).filter((e) => e.pick);
+            const rows = [];
+            for (const slot of SLOT_ORDER) {
+                const here = entries.filter((e) => e.slot === slot).sort((a, b) => a.pick.pick_no - b.pick.pick_no);
+                for (let i = 0; i < (d.slots[slot] || 0); i++) {
+                    const e = here[i];
+                    rows.push(h('tr', rowOpen(e && e.pick.player), h('td', {}, h('span', { class: 'slot-tag' + (slot === 'BE' ? ' bench' : '') }, slot === 'BE' ? 'BN' : slot)),
+                        e ? h('td', { class: 'hp-left' }, pname(e.pick.player), h('span', { class: 'muted small' }, ' ' + (e.pick.player.nfl_team || '')))
+                            : h('td', { class: 'hp-left muted' }, 'Empty'),
+                        h('td', { class: 'num muted small' }, e ? pickLabel(e.pick) : '')));
+                }
+            }
+            const have = {}; for (const e of entries) have[e.position] = (have[e.position] || 0) + 1;
+            const limits = POSITIONS.map((p) => h('div', { class: 'dr-lim' + (d.position_limits[p] !== undefined && (have[p] || 0) >= d.position_limits[p] ? ' full' : '') },
+                h('span', {}, p), h('b', {}, (have[p] || 0) + '/' + (d.position_limits[p] === undefined ? '–' : d.position_limits[p]))));
+            mount(el.side,
+                panel('Roster', h('div', { class: 'stack gap-sm' }, h('div', { class: 'dr-teamsel' }, sel),
+                    FFL.tableOf([{ label: 'Slot', w: '64px' }, 'Player', { label: 'Pick', num: true, w: '52px' }], rows))),
+                panel('Position limits', h('div', { class: 'dr-lims' }, limits)));
+        }
+
+        // -- start --------------------------------------------------------------------------------------------------------------
+
+        mount(body, h('div', { class: 'dr' }, el.clock, el.strip, el.setup, h('div', { class: 'dr-layout' }, h('div', { class: 'dr-left' }, el.tabs, el.main), el.side)));
+        await poll();
+        if (d) { timer = setInterval(poll, 2000); ticker = setInterval(() => { if (d) tick(); }, 250); }
+        return stop;
+    }
+    window.FFL_DRAFT = { room };
+    if (document.body.dataset.page === 'draft') FFL.boot({ active: 'draft', title: 'Draft Room', hero: false }, room);
+})();

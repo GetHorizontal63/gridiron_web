@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Team">
+  <path d="M64 8 110 24v36c0 30-20 50-46 60C38 110 18 90 18 60V24Z" fill="#2d3239" stroke="#8a929d" stroke-width="5" stroke-linejoin="round"/>
+  <g transform="rotate(-35 64 64)">
+    <ellipse cx="64" cy="64" rx="26" ry="15" fill="#8a929d"/>
+    <path d="M47 64h34" stroke="#2d3239" stroke-width="3" stroke-linecap="round"/>
+    <path d="M56 59v10M61 59v10M66 59v10M71 59v10" stroke="#2d3239" stroke-width="2.4" stroke-linecap="round"/>
+  </g>
+</svg>

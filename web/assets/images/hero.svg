@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 600" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="turf" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d4a33"/>
+      <stop offset="1" stop-color="#0f2b1e"/>
+    </linearGradient>
+    <pattern id="mow" width="200" height="600" patternUnits="userSpaceOnUse">
+      <rect width="100" height="600" fill="#ffffff" opacity=".035"/>
+    </pattern>
+  </defs>
+  <rect width="1600" height="600" fill="url(#turf)"/>
+  <rect width="1600" height="600" fill="url(#mow)"/>
+  <g stroke="#ffffff" stroke-opacity=".28" stroke-width="4">
+    <path d="M100 0v600M300 0v600M500 0v600M700 0v600M900 0v600M1100 0v600M1300 0v600M1500 0v600"/>
+  </g>
+  <g stroke="#ffffff" stroke-opacity=".22" stroke-width="3">
+    <path d="M200 40v24M200 536v24M400 40v24M400 536v24M600 40v24M600 536v24M800 40v24M800 536v24M1000 40v24M1000 536v24M1200 40v24M1200 536v24M1400 40v24M1400 536v24"/>
+    <path d="M0 230h1600M0 370h1600" stroke-dasharray="3 37"/>
+  </g>
+  <g fill="#ffffff" fill-opacity=".18" font-family="Arial Black, Arial, sans-serif" font-size="64" font-weight="900" text-anchor="middle">
+    <text x="300" y="520">1 0</text><text x="700" y="520">3 0</text><text x="1100" y="520">3 0</text><text x="1500" y="520">1 0</text>
+  </g>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Gridiron">
+  <path d="M64 6 112 22v38c0 31-21 52-48 62C37 112 16 91 16 60V22Z" fill="#0d0d0f" stroke="#c8102e" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M30 44h68M30 60h68M30 76h68M30 92h68" stroke="#3a3a40" stroke-width="3"/>
+  <g transform="rotate(-35 64 66)">
+    <ellipse cx="64" cy="66" rx="30" ry="17" fill="#c8102e" stroke="#ffffff" stroke-width="3"/>
+    <path d="M44 66h40" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+    <path d="M54 60v12M59 60v12M64 60v12M69 60v12M74 60v12" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -1,0 +1,259 @@
+/* My Team, desktop (js/pages/my-team.js). The page is built from the site's own parts (hero, sub-header tabs, .panel,
+   .data-table, .seg, .btn, .kv, .stat-tile, .mu-halves, .bracket/.match); this file only adds what those don't
+   cover. Theme tokens only, so light and dark mode follow the site. Rows have fixed heights; names wrap rather than
+   being cut off. */
+#mtd-root{padding-top:6px;transition:opacity .15s}
+#mtd-root.mtd-busy,#mtd-lineup.mtd-busy{opacity:.55;pointer-events:none}
+.mtd-muted{color:var(--muted);font-size:11.5px}
+.mtd-note{margin:12px 0 0;font-size:12px;color:var(--muted);line-height:1.5}
+.mtd-lede{font-size:13px;color:var(--ink-2);line-height:1.5;margin-bottom:14px}
+.mtd-sub{display:block;font-size:11px;font-weight:500;color:var(--muted);margin-top:2px;line-height:1.3}
+.mtd-win{color:var(--win)}
+.mtd-loss{color:var(--loss)}
+.mtd-empty{padding:26px 10px;text-align:center;color:var(--muted)}
+.mtd-empty b{display:block;font-family:var(--display);font-weight:800;font-size:24px;text-transform:uppercase;color:var(--ink);margin-bottom:4px}
+.mtd-empty p{font-size:12.5px}
+.mtd-head-r{display:flex;align-items:center;gap:10px}
+
+/* ---- toolbars: segmented toggles in a row (they scroll sideways when long) */
+.mtd-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:18px}
+.mtd-seg{max-width:100%}
+.mtd-seg.mtd-scroll{overflow-x:auto;scrollbar-width:none}
+.mtd-seg.mtd-scroll::-webkit-scrollbar{display:none}
+.mtd-seg button{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex:0 0 auto}
+.mtd-seg button em{font-style:normal;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--on-accent);font-size:10px;letter-spacing:0;display:grid;place-items:center}
+.mtd-seg button.on em{background:var(--on-accent);color:var(--accent)}
+.mtd-seg.mtd-rounds button{min-width:34px;padding:0 8px;justify-content:center}
+.mtd-viewing{display:flex;align-items:center;justify-content:space-between;gap:12px;height:48px;margin-top:14px;padding:0 6px 0 16px;background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);font-size:12.5px;font-weight:600}
+
+/* ---- layout: main column + side column, or equal columns */
+.mtd-cols{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:0 18px;align-items:start}
+.mtd-cols.even{grid-template-columns:repeat(2,minmax(0,1fr))}
+.mtd-cols.thirds{grid-template-columns:repeat(3,minmax(0,1fr))}
+.mtd-cols > aside{min-width:0}
+.mtd-side .panel-title{font-size:22px}
+@media (max-width:980px){ .mtd-cols,.mtd-cols.even,.mtd-cols.thirds{grid-template-columns:minmax(0,1fr)} }
+
+/* ---- buttons */
+.mtd-btn{height:30px;padding:0 12px;font-size:9.5px}
+.mtd-btn:disabled{opacity:.4;cursor:default}
+.btn.mtd-danger{color:var(--loss)}
+.btn.mtd-danger:hover{border-color:var(--loss)}
+.btn.mtd-primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.mtd-btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
+.mtd-btns.end,td .mtd-btns{justify-content:flex-end;margin-top:0;flex-wrap:nowrap}
+.mtd-go{height:44px;width:100%;margin-top:6px;font-size:11px}
+
+/* ---- tables: fixed row height, names wrap (never cut off) */
+.mtd-table td{height:52px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
+.mtd-table tr.group td{height:30px}
+.mtd-table tr.mtd-link{cursor:pointer}
+.mtd-table .mtd-c{text-align:center}
+.mtd-table .mtd-r{text-align:right}
+.mtd-table .mtd-l .mtd-score{align-items:flex-start}
+.mtd-table tr.mtd-sel td{background:rgba(var(--accent-rgb),.14)}
+.mtd-table tr.mtd-target td{background:rgba(var(--accent-rgb),.06)}
+.mtd-table tr.mtd-dim td{opacity:.45}
+.mtd-game{font-size:11.5px;color:var(--ink-2)}
+.mtd-emptyslot{color:var(--muted);font-style:italic}
+.mtd-check{width:18px;height:18px;accent-color:var(--accent);cursor:pointer}
+/* a score: actual (bold; "--" before kickoff) over the projection (small, not bold) */
+.mtd-score{display:inline-flex;flex-direction:column;align-items:flex-end;line-height:1.1;font-variant-numeric:tabular-nums}
+.mtd-score b{font-family:var(--display);font-weight:800;font-size:20px}
+.mtd-score small{min-height:13px;font-size:11px;font-weight:400;color:var(--muted)}
+.mtd-total{display:flex;align-items:center;gap:12px}
+.mtd-total > span:first-child{font-size:9.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.mtd-total .mtd-score b{font-size:28px}
+.mtd-total .mtd-score small{font-size:12px}
+/* the slot button: click to pick a player up, then click where he goes */
+.mtd-slot{width:56px;height:30px;border:1.5px solid var(--accent);background:var(--surface);color:var(--ink);font-size:10.5px;font-weight:800;letter-spacing:.06em;cursor:pointer}
+.mtd-slot:hover{background:rgba(var(--accent-rgb),.12)}
+.mtd-slot.ro{border-color:var(--line);color:var(--muted);cursor:default;background:none}
+tr.mtd-sel .mtd-slot{background:var(--accent);color:var(--on-accent)}
+tr.mtd-target .mtd-slot{border-style:dashed}
+
+/* ---- people: player and team cells */
+.mtd-pl,.mtd-team{display:flex;align-items:center;gap:10px;min-width:0;text-align:left}
+.mtd-pl > span,.mtd-team > span{min-width:0}
+.mtd-pl b,.mtd-team b{display:block;font-size:12.5px;font-weight:700}
+.mtd-pl small,.mtd-team small{display:block;font-size:11px;color:var(--muted)}
+.mtd-plbtn{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;width:100%}
+.mtd-plbtn:hover b{color:var(--accent)}
+.mtd-head{position:relative;flex:0 0 38px;width:38px;height:38px;border-radius:50%;background:var(--surface-2);overflow:hidden}
+.mtd-head img{position:absolute;left:50%;bottom:0;height:100%;transform:translateX(-50%);object-fit:cover}
+.mtd-head-team img{left:5px;top:5px;bottom:auto;width:28px;height:28px;transform:none;object-fit:contain}
+.mtd-logo{position:relative;flex:0 0 28px;width:28px;height:28px;display:grid;place-items:center;background:var(--surface-2);overflow:hidden}
+.mtd-logo i{font-style:normal;font-size:9.5px;font-weight:800;color:var(--muted)}
+.mtd-logo img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:var(--surface)}
+.mtd-nfl{width:18px;height:18px;object-fit:contain;vertical-align:-5px;margin-right:6px}
+.mtd-inj{display:inline-grid;place-items:center;min-width:18px;height:15px;padding:0 3px;margin-left:6px;font-size:9px;font-weight:800;color:#fff;background:var(--loss);vertical-align:1px}
+.mtd-inj-q,.mtd-inj-p{background:#c98a00}
+#mtd-root svg.i-lock,#mtd-root svg.i-pin{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;margin-left:6px;vertical-align:-1px;color:var(--muted)}
+#mtd-root svg.i-pin{margin:0 6px 0 0;color:var(--accent)}
+
+/* ---- scoreboard grid (site .match boxes) */
+.mtd-matches{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.mtd-matches .match{margin:0}
+.match div.mtd-me{background:var(--hover)}
+.match .mtd-mname{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.25}
+.match .mtd-mname small{display:block;font-size:10px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.match .mtd-mname i{color:var(--muted)}
+.bracket .match div{min-height:46px}
+
+/* ---- players */
+.mtd-find{margin-bottom:0}
+.mtd-pager{justify-content:space-between;margin-top:14px;font-size:11px;color:var(--muted)}
+
+/* ---- trades */
+.mtd-trade{border:1px solid var(--line);padding:14px 16px;margin-top:12px}
+.mtd-trade:first-child{margin-top:0}
+.mtd-trade-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.mtd-trade-h small{font-size:11px;color:var(--muted)}
+.mtd-tr-sides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.mtd-tr-team{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.mtd-tr-team b{font-size:13px}
+.mtd-h3{font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:14px 0 6px}
+
+/* ---- forms */
+.mtd-field{display:flex;flex-direction:column;gap:6px;margin-top:12px;font-size:9.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.mtd-field.inline{flex-direction:row;align-items:center;gap:12px;margin-top:0}
+.mtd-field input,.mtd-field textarea{height:var(--ctl-h);border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:0 12px;font:inherit;font-size:13px;font-weight:500;letter-spacing:0;text-transform:none;border-radius:1px}
+.mtd-field textarea{height:auto;padding:10px 12px;resize:vertical;line-height:1.45}
+.mtd-field input:focus,.mtd-field textarea:focus{outline:0;border-color:var(--ink)}
+.mtd-field .select{text-transform:none;letter-spacing:0;font-weight:600}
+.mtd-days{display:flex;flex-wrap:wrap;gap:6px}
+.mtd-days label{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;border:1px solid var(--line);font-size:11px;font-weight:700;letter-spacing:.04em;color:var(--ink);cursor:pointer}
+.mtd-commish{margin:34px 0 0;font-family:var(--display);font-weight:800;font-size:30px;text-transform:uppercase;border-bottom:3px solid var(--accent);padding-bottom:6px}
+.mtd-scoring{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:0 24px}
+.mtd-login{max-width:460px;margin:18px auto 0}
+.mtd-err{margin-top:12px;padding:10px 12px;border-left:3px solid var(--loss);background:var(--surface-2);font-size:12.5px}
+
+/* ---- news, message board, chat */
+.mtd-news{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:0 24px}
+.mtd-news-i{display:grid;grid-template-columns:120px minmax(0,1fr);gap:14px;padding:14px 0;border-top:1px solid var(--hair);min-height:104px}
+.mtd-news-i:not(:has(img)){grid-template-columns:minmax(0,1fr)}
+.mtd-news-i img{width:120px;height:76px;object-fit:cover}
+.mtd-news-i b{display:block;font-size:13px;line-height:1.3}
+.mtd-news-i small{display:block;font-size:12px;color:var(--ink-2);margin-top:3px;line-height:1.4}
+.mtd-news-i em{display:block;font-style:normal;font-size:11px;color:var(--muted);margin-top:5px}
+.mtd-tiles{margin-top:18px}
+.mtd-post{padding:14px 0;border-top:1px solid var(--hair)}
+.mtd-post:first-child{border-top:0;padding-top:0}
+.mtd-post.reply{padding-left:18px;border-left:3px solid var(--line)}
+.mtd-post-by{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.mtd-post-by b{font-size:13px}
+.mtd-post-by small{margin-left:10px;font-size:11px;color:var(--muted)}
+.mtd-post-by .mtd-btns{margin-top:0}
+.mtd-post p{margin-top:8px;font-size:13.5px;line-height:1.55;white-space:pre-wrap;overflow-wrap:break-word}
+.mtd-chat{display:flex;flex-direction:column;height:560px;border:1px solid var(--line)}
+.mtd-chat-log{flex:1 1 auto;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.mtd-msg{max-width:70%;padding:9px 13px;background:var(--surface-2);align-self:flex-start}
+.mtd-msg.mine{align-self:flex-end;background:rgba(var(--accent-rgb),.14)}
+.mtd-msg-by{display:flex;align-items:baseline;gap:8px}
+.mtd-msg-by b{font-size:11.5px}
+.mtd-msg-by small{font-size:10.5px;color:var(--muted)}
+.mtd-msg p{margin-top:3px;font-size:13.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:break-word}
+.mtd-x{margin-left:auto;background:none;border:0;padding:0;font:inherit;font-size:10px;font-weight:700;color:var(--muted);cursor:pointer}
+.mtd-x:hover{color:var(--loss)}
+.mtd-chat-box{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;padding:12px;border-top:1px solid var(--line)}
+.mtd-chat-box textarea{min-height:var(--ctl-h);border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:9px 12px;font:inherit;font-size:13px;resize:vertical}
+.mtd-chat-box .btn{height:var(--ctl-h)}
+
+/* Sign out in the util bar (static site; the league server's own pages style theirs in shakuro.css): same type as Search */
+.util-right button.util-acct{background:none;border:0;padding:0;cursor:pointer;font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit}
+.util-right .util-acct:hover{color:var(--accent)}
+
+/* ---- game-center parts (roster, matchup, players): the site's .game-band/.scoreboard, .fp-* and .gc-box, with the
+   few additions a lineup you can edit needs. Scores are always the last column, flush right. */
+.mtd-band{margin-top:22px}
+.mtd-band .band-label{height:24px}
+.mtd-band-r{margin-left:auto}
+.mtd-band + #mtd-lineup .panel,.mtd-band + .panel,.mtd-band + .mtd-fp{margin-top:26px}
+.mtd-fp{margin-top:40px}
+.gc-box.mtd-lu td{height:44px}
+.gc-box td.gc-player{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.25}
+.mtd-pc{display:flex;align-items:center;gap:6px;min-width:0}
+.mtd-nm{background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+button.mtd-nm{cursor:pointer}
+button.mtd-nm:hover{color:var(--accent)}
+.mtd-pc .mtd-inj{margin-left:0}
+.mtd-pc svg.i-lock{margin-left:0 !important}
+.btn.mtd-inline,.mtd-inline{margin-left:auto;height:26px;padding:0 10px;font-size:9px;flex:0 0 auto}
+.gc-box td.gc-slot{padding:0}
+.gc-box .mtd-slot{width:48px;height:26px;font-size:10px;background:var(--surface)}
+.gc-box .mtd-slot.ro{background:none;border-color:transparent;color:var(--ink)}
+.gc-box tr.gc-total td.gc-slot{font-size:10px}
+.gc-box td.mtd-where{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--ink-2);line-height:1.25}
+.gc-box tr.me td{background:var(--hover)}
+.gc-box tr.mtd-sel td{background:rgba(var(--accent-rgb),.14)}
+.mtd-band-r .card-link{margin-top:0}
+.gc-box tr.group td{text-align:left}
+
+/* never wrap: one line, "..." when it doesn't fit (headers too) */
+.gc-box th{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
+.gc-box .mtd-head{flex:0 0 34px;width:34px;height:34px}
+.gc-box td.gc-player .mtd-nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700}
+.gc-box.mtd-lu td{height:48px}
+.gc-box td.mtd-actcell{text-align:right;padding-right:0}
+.gc-box td.mtd-actcell .mtd-btn{height:28px;min-width:72px;justify-content:center}
+.gc-box.mtd-plist td.gc-player{padding-left:4px}
+
+/* ---- full-width segment bars (roster and league sub menus span the content area) */
+.mtd-seg.mtd-full{display:flex;width:100%;max-width:none}
+.mtd-seg.mtd-full > *{flex:1 1 auto;justify-content:center;text-align:center}
+/* ---- players: position toggles left, availability toggle at the right end; search box and button one height */
+.mtd-bar.mtd-split{justify-content:space-between;flex-wrap:nowrap}
+.mtd-find .btn{height:var(--ctl-h);min-height:var(--ctl-h);display:inline-flex;align-items:center}
+/* ---- a little air between the headshot and the name */
+.gc-box .mtd-pc .mtd-head{margin-right:8px}
+
+/* ---- player card: the player page's Vs the Field / Against the Field sections inside the sheet */
+.mt-sheet-back .mt-pf{margin-top:28px}
+.mt-sheet-back .mt-pf .section-title{font-size:30px}
+
+/* ---- the league's trade page (members-trades.js) mounted in My Team: gridiron.css is scoped to .gx, its colours to body.gx */
+.mtd-gx{--good:var(--win);--bad:var(--loss);--warn:#c98a10;margin-top:18px}
+:root[data-theme="dark"] .mtd-gx{--warn:#f2b934}
+
+/* ---- desktop player modal: the site's player page parts (photo hero, card row, dashboard tiles, data tables) */
+.mtd-pm-back{position:fixed;inset:0;z-index:300;background:rgba(0,0,0,.6);display:flex;justify-content:center;align-items:flex-start;padding:32px 24px;overflow:auto}
+.mtd-pm{width:100%;max-width:1240px;background:var(--bg);border:1px solid var(--line);box-shadow:0 24px 60px rgba(0,0,0,.35)}
+.mtd-pm-hero.hero.compact{height:400px}
+.mtd-pm-hero .wrap{max-width:none;padding-left:32px;padding-right:32px}
+.mtd-pm-hero .hero-portrait{right:32px;max-width:40%}
+.mtd-pm-hero .hero-title{width:58%}
+.mtd-pm-tools{top:24px;right:24px;display:flex;gap:8px;align-items:center}
+.mtd-pm-tools .btn{height:34px}
+.mtd-pm-x{width:34px;height:34px;display:grid;place-items:center;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.55);color:#fff;font-size:20px;line-height:1;cursor:pointer}
+.mtd-pm-x:hover{background:rgba(255,255,255,.14)}
+.btn-danger{background:var(--loss);color:#fff}
+.btn-danger:hover{filter:brightness(.92)}
+.mtd-pm-body{padding:0 32px 36px}
+.mtd-pm-cards{margin-top:-52px}   /* about the top sixth of a card overlaps the hero */
+.mtd-pm-cards .card{min-height:250px}
+.mtd-pm .kv b.win{color:var(--win)}
+.mtd-pm .kv b.loss{color:var(--loss)}
+.mtd-pm-line{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+.mtd-pm-line span{display:block;font-size:9.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+.mtd-pm-line b{display:block;font-size:11.5px;font-weight:600;line-height:1.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mtd-pm-grid{margin-top:18px}
+.mtd-pm-grid .db-tile.s6{grid-column:span 6}
+.mtd-pm-chart{height:280px}
+.mtd-pm .data-table td.win{color:var(--win);font-weight:700}
+.mtd-pm .data-table td.loss{color:var(--loss);font-weight:700}
+
+/* draft room inside My Team: player names open the player modal; the modal's league-scoring bars */
+.mtd-draft .dr-plink{background:none;border:0;padding:0;font:inherit;font-weight:700;color:var(--text);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.mtd-draft .dr-plink:hover{color:var(--accent);text-decoration:underline}
+.mtd-pm-bar{display:block;height:8px;border-radius:4px;background:var(--surface-2,rgba(127,127,127,.15));overflow:hidden}
+.mtd-pm-bar i{display:block;height:100%;background:var(--accent);border-radius:4px}
+.mtd-pm-hist td,.mtd-pm-hist th{white-space:nowrap}
+/* Edit Team (the manager's own logo, names) */
+.mtd-te-logo{display:flex;align-items:center;gap:20px;padding:16px}
+.mtd-te-img{position:relative;flex:0 0 112px;width:112px;height:112px;display:grid;place-items:center;background:var(--surface-2);overflow:hidden}
+.mtd-te-img i{font-style:normal;font-size:28px;font-weight:800;color:var(--muted)}
+.mtd-te-img img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:var(--surface)}
+.mtd-te-side{min-width:0}
+.mtd-te-btns{display:flex;gap:10px;margin-top:10px}
+.mtd-te-grid{display:grid;grid-template-columns:minmax(0,2fr) 140px minmax(0,2fr);gap:16px;padding:0 16px}
+.mtd-te-save{padding:16px}

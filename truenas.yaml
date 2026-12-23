@@ -1,0 +1,34 @@
+# Gridiron on TrueNAS SCALE: Apps > Discover Apps > (three-dot menu) > Install via YAML, then paste this file.
+#
+# Before pasting, replace /mnt/POOL/apps/gridiron with your dataset (two places below). The dataset holds:
+#   app/   a copy of this repository (it must contain server/ and web/)
+#   data/  empty to start; the league is stored here (snapshot or back it up)
+# The app then runs at http://<your NAS's address>:8080. Change the left-hand number under "ports" to use another port.
+services:
+  gridiron:
+    image: python:3.12-slim
+    restart: unless-stopped
+    working_dir: /app/server
+    # installs the Python packages, then starts the league server
+    command: sh -c "pip install --no-cache-dir -q -r requirements.txt && exec uvicorn app.main:app --host 0.0.0.0 --port 8080 --proxy-headers --forwarded-allow-ips '*'"
+    ports:
+      - "8080:8080"
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      TZ: America/New_York                 # your league's timezone
+      GRIDIRON_TZ: America/New_York
+      GRIDIRON_WEB_DIR: /app/web
+      GRIDIRON_DATA_DIR: /data
+      GRIDIRON_POLL: "1"                   # live scoring during games
+      GRIDIRON_POLL_INTERVAL: "5"          # seconds between updates
+      GRIDIRON_COOKIE_SECURE: "0"          # 1 when the site is served over HTTPS
+      GRIDIRON_ALLOWED_ORIGINS: ""         # e.g. https://league.example.com when using a tunnel / reverse proxy
+    volumes:
+      - /mnt/POOL/apps/gridiron/app:/app:ro
+      - /mnt/POOL/apps/gridiron/data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3

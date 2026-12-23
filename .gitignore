@@ -1,0 +1,12 @@
+data/*
+!data/.gitkeep
+gridiron.env
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.env

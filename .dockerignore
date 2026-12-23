@@ -1,0 +1,9 @@
+data/
+**/__pycache__/
+**/*.pyc
+**/.venv/
+**/.pytest_cache/
+.git/
+*.md
+gridiron.env
+truenas.yaml
