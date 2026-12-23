@@ -248,7 +248,12 @@
         if (!main) return;
         let row = document.getElementById('league-chips');
         if (!row) { row = h('div', { id: 'league-chips', class: 'lg-chips' }); main.insertBefore(row, main.firstChild); }
-        mount(row, h('div', { class: 'seg lg-seg' }, leagueChips(active).map((c) => h('a', { href: c.href, class: c.active ? 'on' : '' }, c.label))));
+        // the same chips as My Team's League view (.seg buttons): same font, same red "on" chip
+        mount(row, h('div', { class: 'seg lg-seg' }, leagueChips(active).map((c) => {
+            const b = h('button', { type: 'button', class: c.active ? 'on' : '' }, c.label);
+            b.addEventListener('click', () => { location.href = c.href; });
+            return b;
+        })));
     }
     // a league page's place in that menu (the old My Team and Players pages are the My Team views now)
     const TAB_OF = { lineup: 'roster', index: null };
