@@ -10,11 +10,14 @@
         const id = ctx.leagueId, L = ctx.league;
         const teams = await FFL.loadTeams();
         const tmap = FFL.teamMap(teams);
-        let mode = { projected: false, live: false, edit: false };
+        // before the regular season ends the bracket shows who'd be in it if the season ended today (the site's Bracket Outlook)
+        let mode = { projected: true, live: false, edit: false };
         let data = null;
         const records = {};
+        let standingsData = null;
         try {
             const st = await get(`/api/leagues/${id}/standings`);
+            standingsData = st;
             for (const d of st.divisions) for (const t of d.teams) records[t.team_id] = t.wins + '-' + t.losses + (t.ties ? '-' + t.ties : '');
         } catch (e) { /* records are a nicety */ }
 
@@ -128,6 +131,102 @@
             return h('section', { class: 'hp-panel br-panel' }, h('h3', { class: 'hp-panel-title' }, h('span', {}, b.name)), trees);
         }
 
+        // -- drawn like the site's Playoff Bracket page (competitions.js): the seed tables, then each bracket as columns of
+        //    games, every game midway between the two that feed it, joined by lines (shakuro.css .bracket-* / .pj-*)
+        const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const node = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstChild; };
+        const LETTERS = 'ABCDEFGH';
+        const divs = () => (standingsData ? standingsData.divisions : []);
+        const letterOf = (divId) => { const i = divs().findIndex((d) => d.division_id === divId); return divs().length > 1 && i >= 0 ? LETTERS[i] : ''; };
+        const seedLabel = (src) => !src ? '' : src.kind === 'division_rank' ? src.rank + letterOf(src.division_id) : (src.kind === 'overall_rank' || src.kind === 'seed') ? '#' + src.rank : '';
+        const logoOf = (t) => { const full = t && (tmap[t.team_id] || t); return full && full.logo ? FFL.asset(full.logo) : ''; };
+        const nameOf = (t) => { const full = tmap[t.team_id] || t; return full.owner_name || t.owner_name || full.name || t.name; };
+        const pts = (v) => fmtNum(v, 1);
+        const weekText = (g) => g.weeks.length > 1 ? 'Weeks ' + g.weeks.join(' and ') : 'Week ' + g.weeks[0];
+
+        function seedTables() {
+            if (!divs().length) return null;
+            const tables = divs().map((dv, di) => {
+                const L1 = divs().length > 1 ? LETTERS[di] : '';
+                const rows = dv.teams.map((t, i) => {
+                    const next = dv.teams[i + 1], cut = next && (next.playoff || {}).tag !== (t.playoff || {}).tag;
+                    const diff = t.points_for - t.points_against, logo = logoOf(t);
+                    return `<tr class="${cut ? 'pj-cut' : ''}${t.team_id === ctx.teamId ? ' me' : ''}"><td><b>${t.rank}${L1}</b></td>
+                        <td><span class="team-cell">${logo ? `<img src="${esc(logo)}" alt="">` : ''}<b>${esc(nameOf(t))}</b></span></td>
+                        <td class="num">${t.wins}-${t.losses}${t.ties ? '-' + t.ties : ''}</td><td class="num">${(diff >= 0 ? '+' : '') + pts(diff)}</td>
+                        <td class="num">${pts(t.points_for)}</td><td class="muted">${esc((t.playoff || {}).label || '')}</td></tr>`;
+                }).join('');
+                return `<div class="panel" style="margin:0"><h3 class="panel-title" style="margin-bottom:12px">${L1 ? L1 + ' · ' : ''}${esc(dv.name || 'League')}</h3>
+                    <div class="table-scroll"><table class="data-table" style="min-width:540px"><colgroup><col style="width:11%"><col style="width:35%"><col style="width:11%"><col style="width:13%"><col style="width:13%"><col style="width:17%"></colgroup>
+                    <thead><tr><th>Seed</th><th>Manager</th><th class="num">W-L</th><th class="num">Diff</th><th class="num">PF</th><th>Path</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+            });
+            return node(`<div class="pj-seeds${tables.length > 1 ? ' two' : ''}">${tables.join('')}</div>`);
+        }
+
+        /** Each bracket's board. Play-in games whose winners move into a bracket are drawn as that bracket's first column. */
+        function boardPanels() {
+            const owner = new Map();   // game key -> its bracket
+            data.brackets.forEach((b) => b.rounds.forEach((r) => r.games.forEach((g) => owner.set(g.key, b))));
+            const feeds = new Map(), merged = new Set();
+            for (const b of data.brackets) {
+                if (b.role === 'punishment' || b.advance === 'loser') continue;
+                const fed = new Set();
+                b.rounds.forEach((r) => r.games.forEach((g) => ['a', 'b'].forEach((s) => {
+                    const src = g[s].source || {};
+                    const ob = src.kind === 'winner' ? owner.get(src.game) : null;
+                    if (ob && ob !== b && !merged.has(ob)) fed.add(ob);
+                })));
+                for (const ob of fed) {
+                    const all = ob.rounds.flatMap((r) => r.games);
+                    const intoB = all.every((g) => b.rounds.some((r) => r.games.some((x) => ['a', 'b'].some((s) => (x[s].source || {}).kind === 'winner' && x[s].source.game === g.key))));
+                    if (intoB) { merged.add(ob); feeds.set(b, [...(feeds.get(b) || []), ob]); }
+                }
+            }
+            return data.brackets.filter((b) => !merged.has(b)).map((b) => {
+                const rounds = [...(feeds.get(b) || []).flatMap((ob) => ob.rounds), ...b.rounds];
+                const loser = b.role === 'punishment' || b.advance === 'loser';
+                const title = `${esc(b.name)}${loser ? ' <span class="muted" style="font-size:12px">(loser advances)</span>' : ''}`;
+                const el = node(`<div class="panel"><h3 class="panel-title" style="margin-bottom:14px">${title}</h3>${board({ ...b, advance: loser ? 'loser' : 'winner', rounds })}</div>`);
+                if (mode.edit) el.querySelectorAll('[data-game]').forEach((m) => m.addEventListener('click', () => editGame(m._g || findGame(m.dataset.game), owner.get(m.dataset.game))));
+                return el;
+            });
+        }
+        function findGame(key) { for (const b of data.brackets) for (const r of b.rounds) for (const g of r.games) if (g.key === key) return g; return null; }
+
+        function board(sb) {
+            const weeks = new Set(sb.rounds.flatMap((r) => r.games.map((g) => g.weeks[0])));
+            const n = weeks.size;
+            const avail = Math.min(body.clientWidth || 1140, 1140) - 46;                    // panel padding + border
+            const GAPX = n > 1 ? Math.max(22, Math.min(56, Math.floor((avail - n * 250) / (n - 1)))) : 0;
+            const COLW = Math.max(190, Math.min(250, Math.floor((avail - (n - 1) * GAPX) / n)));
+            const L = BracketBoard.layout(sb, { col: COLW, gap: GAPX, vgap: 18, box: 106, top: 30, nocap: true });
+            const by = new Map(L.games.map((p) => [p.g.key, p]));
+            const mid = (p) => p.y + 53;
+            const lines = L.links.map(([child, par]) => {
+                const c = by.get(child), p = by.get(par);
+                if (!c || !p) return '';
+                const x1 = c.x + COLW, xm = x1 + (p.x - x1) / 2;
+                return `<path d="M${x1} ${mid(c)} H${xm} V${mid(p)} H${p.x}"/>`;
+            }).join('');
+            const row = (side, g) => {
+                const seed = `<span class="pj-seed">${esc(seedLabel(side.source))}</span>`;
+                if (!side.team) return `<div class="pj-tbd">${seed}<span>${esc(side.bye ? 'Bye' : shortLabel(side.label))}</span><span></span></div>`;
+                const t = side.team, won = !!g.winner_team_id && g.winner_team_id === t.team_id, logo = logoOf(t);
+                const sc = side.score != null ? pts(side.score) : (records[t.team_id] || '');
+                return `<div class="${t.team_id === ctx.teamId ? 'pj-me' : ''}">${seed}<span class="pj-name">${logo ? `<img src="${esc(logo)}" alt="">` : ''}<a${won ? ' class="w"' : ''}>${esc(nameOf(t))}</a></span>
+                    <span class="s${won ? ' w' : ''}">${esc(sc)}</span></div>`;
+            };
+            const boxes = L.games.map((p) => {
+                const g = p.g, live = g.status === 'ready' && (g.a.score != null || g.b.score != null);
+                const foot = `${g.round_name} · ${weekText(g)}${g.status === 'final' ? ' · Final' : live ? ' · Live' : g.only_if ? ' · if needed' : ''}`;
+                return `<div class="bracket-slot" style="left:${p.x}px;top:${p.y}px;width:${COLW}px"><div class="match pj-match${mode.edit ? ' row-link' : ''}" data-game="${esc(g.key)}">${row(g.a, g)}${row(g.b, g)}
+                    <span class="match-open pj-foot">${esc(foot)}</span></div></div>`;
+            }).join('');
+            const heads = L.cols.map((c) => `<h4 class="bracket-round" style="left:${c.x}px;width:${COLW}px">${esc(c.name)} · ${esc(c.span.replace(/^Weeks? /, (m) => m.startsWith('Weeks') ? 'Wks ' : 'Wk '))}</h4>`).join('');
+            return `<div class="bracket-scroll"><div class="bracket-board" style="width:${L.w}px;height:${L.h}px">
+                <svg class="bracket-lines" width="${L.w}" height="${L.h}" aria-hidden="true">${lines}</svg>${heads}${boxes}</div></div>`;
+        }
+
         function adminPanel() {
             const rows = data.brackets.map((b) => h('tr', {}, h('td', { class: 'hp-left' }, b.name), h('td', {}, b.kind.replace(/_/g, ' ')),
                 h('td', { class: 'num' }, b.rounds.reduce((n, r) => n + r.games.length, 0) + ' games'),
@@ -144,10 +243,7 @@
             const parts = [];
             if (data.preview && !data.problem) parts.push(h('div', { class: 'banner' }, (data.format_name || 'Playoffs') + ', seeded from today\'s standings.',
                 ctx.isCommish ? h('a', { href: `commissioner.html?league=${id}&tab=playoffs`, style: { marginLeft: '8px' } }, 'Change the format') : null));
-            else if (data.projected) parts.push(h('div', { class: 'banner warn' }, 'Projected: seeds come from today\'s standings and can still change.'));
-            else if (!data.regular_season_final && data.brackets.length) parts.push(h('div', { class: 'banner' }, 'The regular season isn\'t over, so seeds are still moving. Tick "Projected" to preview them.'));
             if (data.live_error) parts.push(h('div', { class: 'banner bad' }, data.live_error));
-            if (mode.edit) parts.push(h('div', { class: 'banner' }, 'Editing: click any game to change its weeks or entrants, or to decide it by hand. Games that have started can\'t be changed.'));
             if (!data.brackets.length && data.problem) parts.push(h('div', { class: 'banner bad' }, data.problem.charAt(0).toUpperCase() + data.problem.slice(1),
                 ctx.isCommish ? h('a', { href: `commissioner.html?league=${id}&tab=playoffs`, style: { marginLeft: '8px' } }, 'Change the format') : null));
             if (!data.brackets.length) {
@@ -159,13 +255,7 @@
                         h('button', { class: 'btn primary', type: 'button', onclick: preset }, 'Use the 2026 layout'),
                         h('button', { class: 'btn', type: 'button', onclick: newBracket }, 'Build my own')) : null)));
             }
-            const model = treeModel();
-            const panels = [];
-            for (const b of data.brackets) {
-                const mine = model.all.filter((x) => x.b === b && !model.claimed.has(x.g.key));
-                if (mine.length) panels.push(bracketPanel(b, mine, model.kids));   // a bracket whose games all feed another (the play-in) is drawn inside that one
-            }
-            if (panels.length) parts.push(h('div', { class: 'br-row' + (panels.length === 2 ? ' br-two' : '') }, panels));
+            if (data.brackets.length) { const s = seedTables(); if (s) parts.push(s); parts.push(...boardPanels()); }
             if (mode.edit && data.brackets.length) parts.push(adminPanel());
             mount(body, h('div', { class: 'stack' }, parts));
         }

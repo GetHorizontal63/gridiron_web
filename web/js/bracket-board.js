@@ -55,7 +55,7 @@
 
     /** Positions for one bracket: {cols: [{week, name, x}], games: [{g, x, y, caption}], links: [[child, parent]], w, h}. */
     function layout(b, o) {
-        const COL = o.col, GAP = o.gap, BOX = 61, CAP = 15;
+        const COL = o.col, GAP = o.gap, BOX = o.box || 61, CAP = o.nocap ? 0 : 15;   // box / nocap: the site's Playoff Bracket sizes (members-brackets.js)
         const games = b.rounds.flatMap((r) => r.games.map((g) => ({ ...g, round: r.round })));
         const byKey = new Map(games.map((g) => [g.key, g]));
         const prefer = b.advance === 'loser' ? 'loser' : 'winner';
@@ -90,7 +90,7 @@
             return m.size === 1 && main.has(g.key) ? '' : g.round_name;
         };
         const anyCap = games.some((g) => captionOf(g));
-        const ROW = BOX + o.vgap + (anyCap ? CAP : 0), TOP = 40 + (anyCap ? CAP : 0);
+        const ROW = BOX + o.vgap + (anyCap ? CAP : 0), TOP = (o.top != null ? o.top : 40) + (anyCap ? CAP : 0);
         let slot = 0;
         const pos = new Map();
         function place(g) {

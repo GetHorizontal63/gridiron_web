@@ -455,8 +455,11 @@
         const games = data.matchups && data.matchups.length ? data.matchups : week > lg.regular_season_weeks ? await C.playoffGames(week) : [];
         if (!(data.matchups && data.matchups.length) && games.length) data.final = games.every(g => g.final);
         const focusId = Number(q.get('team')) || team.id;
+        // All games: the site's own Schedule page for this week (its scoreboard), as on the Current Season pages
+        const allGames = sitePage('schedule', { week }) || href('matchup', '', { week, m: 'all' });
+        if (q.get('m') === 'all' && !allGames.startsWith('#')) { location.replace(allGames); return ''; }
         const show = q.get('m') === 'all' ? null : (games.find(m => m.home.team_id === focusId || m.away.team_id === focusId) || null);
-        const pick = seg([['all', 'All games', href('matchup', '', { week, m: 'all' })], ...games.map(m => [String(m.id), `${m.home.abbrev || ''} v ${m.away.abbrev || ''}`, href('matchup', '', { team: m.home.team_id })])], show ? String(show.id) : 'all', 'mtd-full');
+        const pick = seg([['all', 'All games', allGames], ...games.map(m => [String(m.id), `${m.home.abbrev || ''} v ${m.away.abbrev || ''}`, href('matchup', '', { team: m.home.team_id })])], show ? String(show.id) : 'all', 'mtd-full');
         const bar = `<div class="mtd-bar">${pick}</div>`;
         if (!show) return bar + panel(`Week ${week} scores`, games.length ? matchGrid(games) : empty('No games this week', week > lg.regular_season_weeks ? 'Playoff games are on the League tab\'s bracket.' : ''));
         const d = await C.matchupData(show, week, data.final);

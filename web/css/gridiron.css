@@ -5,7 +5,7 @@
 
 body.gx{--good:var(--win);--bad:var(--loss);--warn:#c98a10}
 :root[data-theme="dark"] body.gx{--warn:#f2b934}
-.gx .gx-main{padding:26px 0 60px}
+.gx .gx-main{padding-top:26px;padding-bottom:60px}   /* the sides: .wrap's own, so league pages line up with My Team */
 .gx .muted{color:var(--muted)}
 .gx .small{font-size:11px}
 .gx .nowrap{white-space:nowrap}
@@ -237,12 +237,20 @@ body.gx{--good:var(--win);--bad:var(--loss);--warn:#c98a10}
 .gx .dr-picks{grid-area:picks;min-height:0;overflow-y:auto}
 .gx .dr-picks:empty,.gx .dr-side:empty{display:none}
 /* League's chips on the league pages (Scoreboard, Standings, Schedule, Playoffs, Activity, ...), as on My Team's League view */
-.gx .lg-chips{margin:-2px 20px 20px}   /* the same place and width as My Team's League chips */
+.gx .lg-chips{margin:-2px 0 20px}   /* the same place and width as My Team's League chips */
 .gx .lg-seg{display:flex;width:100%;max-width:none}
 .gx .lg-seg a{flex:1 1 auto;display:inline-flex;align-items:center;justify-content:center;padding:8px 13px;font-size:10px;font-weight:800;letter-spacing:.08em;
     text-transform:uppercase;color:var(--muted);white-space:nowrap;text-decoration:none}
 .gx .lg-seg a:hover{color:var(--ink)}
 .gx .lg-seg a.on{background:var(--dark);color:#fff}
+/* Playoffs: the site's Playoff Bracket page (seed tables, then the boards; shakuro.css .bracket-* / .pj-*) */
+.gx .pj-seeds{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-bottom:14px}
+.gx .pj-seeds.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.gx .pj-seeds tr.me td{background:var(--hover)}
+.gx .pj-match div.pj-me{background:var(--hover)}
+.gx .panel > .bracket-scroll{padding:0 0 6px}
+.gx .pj-match.row-link{cursor:pointer}
+.gx .pj-match.row-link:hover{border-color:var(--accent)}
 .gx .dr-picklist{display:flex;flex-direction:column;gap:6px}
 /* draft settings: the gear in the top bar opens this panel at the window's top right */
 .gx .dr-settings{position:fixed;top:58px;right:24px;z-index:60;width:440px;max-height:calc(100vh - 74px);display:flex;flex-direction:column;
