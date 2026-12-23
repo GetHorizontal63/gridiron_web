@@ -37,8 +37,10 @@
     function frame(view, team, st) {
         const mine = C.isMine(team);
         // with the Members pages beside the views the tab row needs the whole bar: no crumbs then
-        SITE.subHeader({ crumbs: SERVER === 'same-origin' ? [] : [['My Team', '#/roster'], [VIEWS.find(v => v[0] === view)[1]]],
-                         tabs: [...VIEWS.map(([k, l]) => ({ label: l, href: href(k), active: k === view })), ...memberTabs()] });
+        // on the league server's own site: the league menu every league page shares (members-app.js), same order and place
+        SITE.subHeader(SERVER === 'same-origin' && window.FFL && FFL.leagueTabs
+            ? { crumbs: [], tabs: FFL.leagueTabs(view, { leagueId: S.ctx && S.ctx.leagueId, isCommish: C.isCommish() }) }
+            : { crumbs: [['My Team', '#/roster'], [VIEWS.find(v => v[0] === view)[1]]], tabs: VIEWS.map(([k, l]) => ({ label: l, href: href(k), active: k === view })) });
         // the matchup names its own hero ("GABE VS MARIO", like the game center); every other view shows the team
         const h = S.nextHero || { key: 'team' + team.id + ':' + team.name + ':' + team.owner_name, title: team.name, meta: [esc(team.owner_name || ''),
             st ? `${esc(C.record(st))} · ${esc(C.ordinal(st.rank))} in ${esc(st.division || 'the league')}` : '',
@@ -48,14 +50,6 @@
             SITE.hero({ title: h.title, size: 'short', dots: false, image: h.image || 'background-12.png', meta: h.meta });
             S.heroFor = h.key;
         }
-    }
-    // on the league server's own site the Members pages stay in the menu beside the My Team views
-    function memberTabs() {
-        if (SERVER !== 'same-origin') return [];
-        const lid = S.ctx && S.ctx.leagueId ? `?league=${S.ctx.leagueId}` : '';
-        return [['matchups', 'Scoreboard'], ['standings', 'Standings'], ['schedule', 'Schedule'], ['brackets', 'Playoffs'], ['trades', 'Trades'],
-                ['transactions', 'Activity'], ...(C.isCommish() ? [['commissioner', 'Manage League']] : [])]
-            .map(([f, label]) => ({ label, href: `members/${f}.html${lid}` }));
     }
     function signOutLink() {
         // the static site has no account menu: Sign out goes in the util bar after Search, in the bar's own type
@@ -771,6 +765,8 @@
         C.stopTimers();
         if (S.draftStop) { S.draftStop(); S.draftStop = null; }
         cur = parse();
+        // the draft room uses the whole window below the team banner; the header, tabs and banner keep the site width
+        document.body.classList.toggle('mtd-wide', cur.view === 'draft');
         const mine = ++token;
         if (!C.signedIn()) { loginView(); return; }
         root.classList.add('mtd-busy');

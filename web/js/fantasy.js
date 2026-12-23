@@ -1203,6 +1203,8 @@
             state.timers.push(setInterval(drPoll, 2000));
             state.timers.push(setInterval(drTick, 250));
         }
+        DR.centered = null;
+        requestAnimationFrame(() => drCenter(true));                 // once the view is on screen
         return `<div id="mt-dr" class="mt-dr">${drHtml()}</div>`;
     }
     function drNone() {
@@ -1230,12 +1232,12 @@
             <div class="mt-dr-cm"><small>${esc(head)}</small>${d.status !== 'complete' ? `<b id="mt-dr-time">${drClock(drLeft())}</b>` : ''}${auto}</div>
             <div class="mt-dr-cr">${oc ? teamLogo(t) : ''}</div></div>
             ${ctl.length ? `<div class="mt-dr-ctl">${ctl.map(([v, l, k]) => `<button class="mt-qbtn ${k}" data-act="dr-ctl" data-verb="${v}">${l}</button>`).join('')}</div>` : ''}`;
-        // the ticker: a few picks back, then the ones coming up
-        const cur = oc ? oc.pick_no : d.picks.length + 1;
-        const tick = d.picks.filter(p => p.pick_no >= cur - 3 && p.pick_no <= cur + 12).map(p => {
+        // the ticker: every pick of the draft, scrolled by swiping; drCenter keeps the pick on the clock in view
+        const made = d.picks.filter(p => p.player), last = made.length ? made[made.length - 1].pick_no : 0;
+        const tick = d.picks.map(p => {
             const tm = drTeam(p.team_id), on = oc && p.pick_no === oc.pick_no;
-            return `<div class="mt-dr-tk${p.player ? ' pc-' + esc(String(p.player.position).replace('/', '')) : ''}${on ? ' cur' : ''}${drMine(p.team_id) ? ' me' : ''}">
-                <small>${drLabel(p)}</small><b>${p.player ? esc(short(p.player.name)) : on ? 'On clock' : '&nbsp;'}</b><em>${esc(tm.name)}</em></div>`; }).join('');
+            return `<div class="mt-dr-tk${p.player ? ' pc-' + esc(String(p.player.position).replace('/', '')) : ''}${on ? ' cur' : ''}${!oc && p.pick_no === last ? ' last' : ''}${drMine(p.team_id) ? ' me' : ''}">
+                <small>${drLabel(p)}${p.player ? ` · ${esc(p.player.position || '')}` : ''}</small><b>${p.player ? esc(short(p.player.name)) : on ? 'On clock' : '&nbsp;'}</b><em>${esc(tm.name)}</em></div>`; }).join('');
         const qn = d.my_queue.length;
         const seg = `<div class="mt-seg mt-dr-seg">${[['players', 'Players'], ['rank', 'Rank'], ['queue', `Queue${qn ? ` (${qn})` : ''}`], ['board', 'Board'], ['team', 'Team']].map(([k, l]) =>
             `<a class="${k === DR.tab ? 'on' : ''}" href="${href('draft', '', { tab: k === 'players' ? '' : k })}">${l}</a>`).join('')}</div>`;
@@ -1337,8 +1339,18 @@
         box.innerHTML = drHtml();
         [...box.querySelectorAll('.mt-dr-board,.mt-dr-ticker')].forEach((x, i) => { if (scroll[i] != null) x.scrollLeft = scroll[i]; });
         if (focus) { const s = box.querySelector('#mt-dr-q'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
-        const cur = box.querySelector('.mt-dr-tk.cur');
-        if (cur && !scroll.length) cur.scrollIntoView({ block: 'nearest', inline: 'center' });
+        drCenter(false);
+    }
+    // the ticker opens on the pick on the clock (the last pick once the draft is over) and moves with it when a pick is
+    // made; in between it stays wherever the manager swiped to
+    function drCenter(force) {
+        const bar = state.root && state.root.querySelector('#mt-dr .mt-dr-ticker');
+        if (!bar) return;
+        const tk = bar.querySelector('.mt-dr-tk.cur') || bar.querySelector('.mt-dr-tk.last');
+        const at = DR.d && DR.d.on_the_clock ? DR.d.on_the_clock.pick_no : 'end';
+        if (!tk || (!force && DR.centered === at)) return;
+        DR.centered = at;
+        bar.scrollLeft = Math.max(0, tk.offsetLeft - (bar.clientWidth - tk.offsetWidth) / 2);
     }
     async function drPoll() {
         try {

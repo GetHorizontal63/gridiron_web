@@ -35,6 +35,7 @@
         const el = {
             clock: h('div', { class: 'dr-clockbar' }), strip: h('div', { class: 'dr-strip' }), setup: h('div', {}),
             tabs: h('div', { class: 'dr-tabs', role: 'tablist' }), main: h('div', { class: 'dr-main' }), side: h('aside', { class: 'dr-side' }),
+            picks: h('aside', { class: 'dr-picks' }),
         };
         const clockText = h('div', { class: 'dr-time' }, '--:--');
 
@@ -74,7 +75,7 @@
                 d = next;
                 if (rosterTeam === null) rosterTeam = d.my_team_id || (d.order[0] && d.order[0].team_id);
                 drawClock();
-                if (changed) { drawStrip(); drawSetup(); drawSide(); }
+                if (changed) { drawStrip(); drawSetup(); drawSide(); drawPicks(); }
                 if (made(d) !== picksSeen) { picksSeen = made(d); await loadPool(); }   // redraws the main area
                 else if (changed) drawMain();
                 if (d.status === 'complete') stop();
@@ -532,9 +533,23 @@
                 panel('Position limits', h('div', { class: 'dr-lims' }, limits)));
         }
 
+        // -- picks column: every pick made, newest first (like ESPN's) -------------------------------------------------------
+
+        function drawPicks() {
+            if (!d.order.length) { mount(el.picks); return; }
+            const done = d.picks.filter((p) => p.player).reverse();
+            const list = done.length ? h('div', { class: 'dr-picklist' }, done.map((p) => {
+                const t = teamOf(p.team_id);
+                return h('div', rowOpen(p.player, 'dr-pk pc-' + posKey(p.player.position) + (isMine(p.team_id) ? ' me' : '')),
+                    h('div', { class: 'dr-pk-top' }, pname(p.player), posBadge(p.player.position), h('span', { class: 'muted small' }, p.player.nfl_team || '')),
+                    h('div', { class: 'dr-pk-sub' }, 'R' + p.round + ', P' + (((p.pick_no - 1) % n()) + 1) + ' · ' + (t ? t.name : '') + (p.auto ? ' · Auto' : '')));
+            })) : h('p', { class: 'muted small' }, 'No picks yet.');
+            mount(el.picks, panel('Picks', list));
+        }
+
         // -- start --------------------------------------------------------------------------------------------------------------
 
-        mount(body, h('div', { class: 'dr' }, el.clock, el.strip, el.setup, h('div', { class: 'dr-layout' }, h('div', { class: 'dr-left' }, el.tabs, el.main), el.side)));
+        mount(body, h('div', { class: 'dr' }, el.clock, el.strip, el.setup, h('div', { class: 'dr-layout' }, el.side, h('div', { class: 'dr-left' }, el.tabs, el.main), el.picks)));
         await poll();
         if (d) { timer = setInterval(poll, 2000); ticker = setInterval(() => { if (d) tick(); }, 250); }
         return stop;

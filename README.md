@@ -32,7 +32,7 @@ website or the Gridiron phone app.
 | [Quick start](#quick-start) | Get a league running in three commands |
 | [What you need](#what-you-need) | The machine, the network, and the settings file |
 | [The site at a glance](#screen) | What each part of the main page does |
-| [Install](#install) | Docker Compose, or TrueNAS SCALE |
+| [Install](#install) | Docker Compose, TrueNAS SCALE, or a cloud server with HTTPS |
 | [Set up your league](#setup) | The three setup steps, with pictures |
 | [Manage League](#manage) | Every commissioner setting, tab by tab |
 | [The draft room](#draft) | Running the draft, and what managers see |
@@ -63,7 +63,8 @@ website or the Gridiron phone app.
 
 ## What you need
 
-- **A machine that runs Docker:** Linux, macOS, Windows, or a NAS such as TrueNAS SCALE.
+- **A machine that runs Docker:** Linux, macOS, Windows, a NAS such as TrueNAS SCALE, or a rented cloud server
+  ([Option C](#option-c-a-cloud-server)).
 - **Git**, to download the code and update it later. You can also use **Code → Download ZIP** on GitHub.
 - **Disk space:** about 300 MB for the app, plus a little for each season your league plays.
 - **An internet connection** on that machine. Live scores, the NFL player pool and team rosters come from ESPN and
@@ -164,6 +165,139 @@ The database upgrades itself when the new version starts.
 
 **To update**, run `git -C /mnt/POOL/apps/gridiron/app pull`, then restart the app. The `data` folder is not touched.
 Snapshot the dataset first if you want a way back.
+
+### Option C: A cloud server
+
+A small rented server gives the league a public HTTPS address that works from anywhere. It costs about $5 to $12 a
+month. You also need a domain name (bought from any registrar) whose DNS settings you can change.
+
+Steps 1 to 3 happen on your own everyday computer: a terminal and a web browser. From step 4 on you type into the
+same terminal, but after `ssh` the commands run on the cloud server.
+
+**1. Make an SSH key on your own computer** (once; it is how you sign in to the server, instead of a password).
+
+| On | Run | Then copy the key with |
+|---|---|---|
+| Windows (PowerShell) | `ssh-keygen -t ed25519` and press Enter at each question | `Get-Content $env:USERPROFILE\.ssh\id_ed25519.pub \| Set-Clipboard` |
+| macOS | `ssh-keygen -t ed25519` and press Enter at each question | `pbcopy < ~/.ssh/id_ed25519.pub` |
+| Linux | `ssh-keygen -t ed25519` and press Enter at each question | `cat ~/.ssh/id_ed25519.pub`, then select and copy the line |
+
+If `ssh-keygen` says the file already exists, answer `n` and use the key you have.
+
+**2. Rent the server.** Pick one provider. All three are reliable: Hetzner is cheapest, DigitalOcean is simplest,
+and Hostinger is handy if your domain is already there.
+
+<details open>
+<summary><b>DigitalOcean</b></summary>
+
+1. Sign up at **https://www.digitalocean.com** and add a payment method.
+2. In the control panel, click **Create** (top right) → **Droplets**.
+3. **Choose Region:** the one nearest your league, for example **New York**.
+4. **Choose an image:** **OS** → **Ubuntu** → version **24.04 (LTS) x64**.
+5. **Choose Size:** **Basic** → **Regular** → the **2 GB / 1 CPU** plan.
+6. **Choose Authentication Method:** **SSH Key** → **New SSH Key**. Paste the key you copied in step 1, name it,
+   and click **Add SSH Key**.
+7. Optional: tick **Enable automated backup plan** (a little extra a month; it backs up the whole server).
+8. **Hostname:** `gridiron`. Click **Create Droplet**.
+9. When it shows as running (about a minute), copy its **ipv4** address from the Droplets list.
+
+</details>
+
+<details>
+<summary><b>Hetzner Cloud</b></summary>
+
+1. Sign up at **https://www.hetzner.com/cloud** and verify your account (Hetzner may ask for ID or a payment check
+   first; this can take a few hours).
+2. In the **Cloud Console**, open your project (or create one called `Gridiron`) and add a server
+   (**Add Server**, or **Create Resource** → **Servers**).
+3. **Location:** the one nearest your league, for example **Ashburn, VA** (US East) or **Hillsboro, OR** (US West).
+4. **Image:** **Ubuntu 24.04**.
+5. **Type:** **Shared vCPU** → **x86** → **CPX11** (2 vCPU, 2 GB RAM).
+6. **Networking:** keep **Public IPv4** on.
+7. **SSH keys:** **Add SSH key**, paste the key you copied in step 1, name it, and click **Add SSH key**.
+8. Optional: tick **Backups** (it backs up the whole server).
+9. **Name:** `gridiron`. Click **Create & Buy now**.
+10. When it shows as running, copy its **IPv4** address from the server list.
+
+</details>
+
+<details>
+<summary><b>Hostinger</b></summary>
+
+Gridiron needs a **VPS** plan. Hostinger's web hosting plans (Single, Premium, Business) can't run it.
+
+1. Sign in at **https://hpanel.hostinger.com** (or sign up), go to **VPS** and buy a **KVM 1** plan (KVM 2 if you
+   want more room).
+2. The setup that follows asks a few questions:
+   - **Location:** the one nearest your league, for example the United States.
+   - **Operating system:** plain **Ubuntu 24.04**, with no control panel or app template.
+   - **Root password:** set a strong one and keep it in your password manager.
+   - **Additional features:** tick **Daily auto-backups** (paid; it backs up the whole server). Leave **Docker
+     manager** off, because step 5 installs Docker. **Monarx malware scanner** is for PHP and WordPress sites and can
+     stay off.
+3. Wait until the VPS list in hPanel shows it as **Running**, and copy its **IP address** from that list.
+4. Put your SSH key on the server, from your own computer. It asks you to type `yes` to trust the server, then for
+   the root password (the last time you need it):
+   - Windows (PowerShell):
+     ```powershell
+     Get-Content $env:USERPROFILE\.ssh\id_ed25519.pub | ssh root@SERVER_IP "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+     ```
+   - macOS or Linux: `ssh-copy-id root@SERVER_IP`
+
+   Check it with `ssh root@SERVER_IP`: it should sign you in without asking for a password. Type `exit` to leave.
+
+</details>
+
+**3. Point your domain at the server.** Sign in where you bought the domain, open its DNS settings, and add one
+record. Leave every other record alone.
+
+| Type | Name (Host) | Value (Points to) | TTL |
+|---|---|---|---|
+| A | `league` | the server's IPv4 address | Automatic, or 300 |
+
+If your domain's DNS is on Cloudflare, set the record's **Proxy status** to **DNS only** (grey cloud), or the HTTPS
+certificate in step 8 can't be issued.
+
+The league then lives at `league.example.com` (with your domain). The record can take from a few minutes to a few
+hours to reach everyone. Check it with `nslookup league.example.com`: when it prints the server's address, go on.
+
+**4. Sign in to the server from your computer** (`ssh`), then add a firewall and automatic security updates. Everything
+from here on runs on the server; type `exit` to leave it.
+   ```bash
+   ssh root@league.example.com
+   apt update && apt -y upgrade
+   ufw allow OpenSSH && ufw allow 80 && ufw allow 443 && ufw --force enable
+   apt -y install unattended-upgrades
+   ```
+**5. Install Docker, then the code and a data folder:**
+   ```bash
+   curl -fsSL https://get.docker.com | sh
+   mkdir -p /srv/gridiron/data && chown 568:568 /srv/gridiron/data     # the container runs as uid 568
+   git clone https://github.com/GetHorizontal63/gridiron_web.git /srv/gridiron/app
+   cd /srv/gridiron/app && cp gridiron.env.example gridiron.env
+   ```
+**6. In `gridiron.env`, set:**
+   ```ini
+   GRIDIRON_DATA=/srv/gridiron/data
+   GRIDIRON_PORT=127.0.0.1:8080
+   GRIDIRON_TZ=America/New_York
+   GRIDIRON_COOKIE_SECURE=1
+   ```
+   `127.0.0.1:8080` matters. Docker opens published ports straight through the firewall, so without it the site
+   would also be reachable over plain HTTP. With it, only the HTTPS proxy in step 8 can reach Gridiron.
+**7. Start it:** `docker compose --env-file gridiron.env up -d --build`. Then `curl http://127.0.0.1:8080/api/health`
+should print `{"ok":true}`.
+**8. Add HTTPS with Caddy**, which gets and renews the certificate by itself:
+   ```bash
+   apt -y install caddy
+   printf 'league.example.com {\n    encode gzip\n    reverse_proxy 127.0.0.1:8080\n}\n' > /etc/caddy/Caddyfile
+   systemctl reload caddy
+   ```
+**9. Open `https://league.example.com`.** It takes you to [Setup](#setup).
+
+The phone app connects to `league.example.com` with no extra settings. If another website of yours signs managers
+in to this server, add its address to `GRIDIRON_ALLOWED_ORIGINS`. To update, use the same commands as Option A,
+in `/srv/gridiron/app`. Back up `/srv/gridiron/data` (see [Backups](#backups)), or turn on your provider's snapshots.
 
 ---
 

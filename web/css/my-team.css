@@ -243,6 +243,8 @@ button.mtd-nm:hover{color:var(--accent)}
 .mtd-pm .data-table td.loss{color:var(--loss);font-weight:700}
 
 /* draft room inside My Team: player names open the player modal; the modal's league-scoring bars */
+/* Draft view: the content area spans the window (site header, tabs and team banner are separate .wrap blocks and stay put) */
+body.mtd-wide #content > .wrap{max-width:none;padding-left:32px;padding-right:32px}
 .mtd-draft .dr-plink{background:none;border:0;padding:0;font:inherit;font-weight:700;color:var(--text);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
 .mtd-draft .dr-plink:hover{color:var(--accent);text-decoration:underline}
 .mtd-pm-bar{display:block;height:8px;border-radius:4px;background:var(--surface-2,rgba(127,127,127,.15));overflow:hidden}

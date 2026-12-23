@@ -465,7 +465,7 @@
 .mt-dr-cr{display:flex;justify-content:flex-end}
 .mt-dr-cr img,.mt-dr-cr .mt-logo{width:40px;height:40px}
 .mt-dr-ctl{display:flex;gap:8px;margin:0 12px 8px;overflow-x:auto;scrollbar-width:none}
-.mt-dr-ticker{display:flex;gap:6px;overflow-x:auto;margin:0 0 10px;padding:0 12px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.mt-dr-ticker{position:relative;display:flex;gap:6px;overflow-x:auto;margin:0 0 10px;padding:0 12px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .mt-dr-ticker::-webkit-scrollbar,.mt-dr-ctl::-webkit-scrollbar{display:none}
 .mt-dr-tk{flex:0 0 96px;height:58px;display:flex;flex-direction:column;justify-content:center;gap:1px;padding:0 8px;border-radius:10px;background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--pc,var(--line));min-width:0}
 .mt-dr-tk.cur{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}

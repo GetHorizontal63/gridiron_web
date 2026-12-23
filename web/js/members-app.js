@@ -193,9 +193,6 @@
 
     // Pages built on the Shakuro shell (site.js header, sub header, hero) instead of the old members navbar
     const SHELL = !!(window.SITE && document.getElementById('content'));
-    const SHELL_PAGES = ['lineup', 'matchups', 'standings', 'schedule', 'brackets', 'players', 'trades', 'transactions', 'draft', 'commissioner'];
-    const SHELL_LABELS = { lineup: 'My Team', matchups: 'Scoreboard', standings: 'Standings', schedule: 'Schedule', brackets: 'Playoffs',
-        players: 'Players', trades: 'Trades', transactions: 'Activity', draft: 'Draft Room', commissioner: 'Manage League' };
 
     const ctx = { me: null, league: null, leagueId: null, teamId: null, isCommish: false, teamsCache: null };
 
@@ -218,13 +215,28 @@
         window.location.replace('login.html');
     }
 
+    /** The league menu: the same tabs, in the same order and place, on My Team and on every league page (my-team.js
+        uses it too). active: a tab key; o: { leagueId, isCommish } when this page's ctx isn't set up (My Team). */
+    function leagueTabs(active, o) {
+        o = o || ctx;
+        const lid = o.leagueId ? `?league=${o.leagueId}` : '';
+        const team = (v) => SITE.url('pages/my-team.html#/' + v), page = (f) => SITE.url(`pages/members/${f}.html${lid}`);
+        return [['roster', 'Roster', team('roster')], ['matchup', 'Matchup', team('matchup')], ['players', 'Players', team('players')],
+            ['draft', 'Draft', team('draft')], ['league', 'League', team('league')], ['matchups', 'Scoreboard', page('matchups')],
+            ['standings', 'Standings', page('standings')], ['schedule', 'Schedule', page('schedule')], ['brackets', 'Playoffs', page('brackets')],
+            ['trades', 'Trades', page('trades')], ['transactions', 'Activity', page('transactions')],
+            ...(o.isCommish ? [['commissioner', 'Manage League', page('commissioner')]] : [])]
+            .map(([key, label, href]) => ({ label, href, active: key === active }));
+    }
+    // a league page's place in that menu (the old My Team and Players pages are the My Team views now)
+    const TAB_OF = { lineup: 'roster', index: null };
+
     /** The members section links, centered in the strip where the history pages keep their "Back to ..." button. */
     function membersNav(active) {
         if (SHELL) {
-            // Shakuro shell: the league pages are tabs in the dark sub header; Sign out is in the util bar (site.js)
-            const tabs = PAGES.filter((p) => SHELL_PAGES.includes(p[0]) && (!p[3] || ctx.isCommish))
-                .map(([key, label, file]) => ({ label: SHELL_LABELS[key] || label, href: key === 'lineup' ? '../my-team.html#/roster' : key === 'draft' ? '../my-team.html#/draft' : pageUrl(file), active: key === active }));
-            SITE.subHeader({ crumbs: [['Home', SITE.url('index.html')], [SHELL_LABELS[active] || 'League']], tabs });
+            // Shakuro shell: the league menu in the dark sub header, with no crumbs so the tabs sit where My Team has
+            // them; Sign out is in the util bar (site.js)
+            SITE.subHeader({ crumbs: [], tabs: leagueTabs(active in TAB_OF ? TAB_OF[active] : active) });
             return;
         }
         const strip = document.getElementById('members-nav');
@@ -478,6 +490,6 @@
         api, get, post, put, patch, del, ApiError,
         toast, fail, run, modal, confirmDialog,
         ctx, boot, configure, asset, SHELL, pageUrl, qs, loadTeams, teamMap, teamCell, panel, tableOf, emptyBox, statusPill, field, tabs,
-        describeTx, standingsTable, divisionPanels, nflTag, playoffPill, WEEKDAYS,
+        describeTx, standingsTable, divisionPanels, nflTag, playoffPill, WEEKDAYS, leagueTabs,
     };
 })();
