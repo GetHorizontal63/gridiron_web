@@ -209,6 +209,7 @@ def _legal(conn: sqlite3.Connection, lg: sqlite3.Row, trade: sqlite3.Row, items:
 def propose(
     conn: sqlite3.Connection, league_id: int, user_id: int, from_team: int, to_team: int, give: list[int], get: list[int],
     note: str | None, now: datetime, locks: dict[str, bool] | None = None, drops: list[int] | None = None,
+    counter_of: int | None = None,
 ) -> dict:
     """A two-team offer: `from_team` sends `give` to `to_team` and receives `get`."""
     if from_team == to_team:
@@ -219,14 +220,15 @@ def propose(
         raise LeagueError("a player appears twice", 422)
     items = [{"player_id": p, "from_team_id": from_team, "to_team_id": to_team} for p in give] + \
             [{"player_id": p, "from_team_id": to_team, "to_team_id": from_team} for p in get]
-    return propose_items(conn, league_id, user_id, from_team, items, note, now, locks, drops)
+    return propose_items(conn, league_id, user_id, from_team, items, note, now, locks, drops, counter_of)
 
 
 def propose_items(
     conn: sqlite3.Connection, league_id: int, user_id: int, proposer: int, items: list[dict], note: str | None,
-    now: datetime, locks: dict[str, bool] | None = None, drops: list[int] | None = None,
+    now: datetime, locks: dict[str, bool] | None = None, drops: list[int] | None = None, counter_of: int | None = None,
 ) -> dict:
-    """An offer between any number of teams. `drops`: players the proposer releases when it goes through. `items`: [{player_id, from_team_id, to_team_id}]. The teams in the trade are
+    """`counter_of`: the offer made to the proposer that this one answers; it ends (declined) and its teams hear it was countered.
+    An offer between any number of teams. `drops`: players the proposer releases when it goes through. `items`: [{player_id, from_team_id, to_team_id}]. The teams in the trade are
     every team that sends or receives a player; the proposer must be one of them."""
     role = require_member(conn, league_id, user_id)
     mine = team_row(conn, league_id, proposer)
@@ -250,6 +252,12 @@ def propose_items(
         lg = league_row(conn, league_id)
         if lg["trade_deadline"] and now > parse_iso(lg["trade_deadline"]):
             raise LeagueError("the trade deadline has passed", 409)
+        if counter_of is not None:
+            orig = _trade(conn, league_id, counter_of)
+            if orig["status"] != "proposed":
+                raise LeagueError(f"that offer is already {orig['status']}", 409)
+            if proposer not in {p["team_id"] for p in _parties(conn, counter_of) if p["response"] == "pending"}:
+                raise LeagueError("you can only counter an offer made to your team", 409)
         names, owned = {}, {}
         for t in parties:
             names[t] = team_row(conn, league_id, t)["name"]                 # 404 for a team outside this league
@@ -272,10 +280,22 @@ def propose_items(
         problems = _legal(conn, lg, _trade(conn, league_id, tid), _items(conn, tid), locks, for_execution=False, room_for={proposer})
         if problems:
             raise LeagueError("; ".join(problems), 409)  # rolls back the inserts above
+        told: set[int] = set()
+        if counter_of is not None:
+            conn.execute("UPDATE trade_parties SET response = 'declined', responded_at = ? WHERE trade_id = ? AND team_id = ?",
+                         (iso(now), counter_of, proposer))
+            conn.execute("UPDATE trades SET status = 'declined', responded_at = ? WHERE id = ?", (iso(now), counter_of))
+            before = [p for p in party_ids(conn, counter_of) if p != proposer]
+            told = {p for p in before if p in parties}
+            # the teams in the new offer see their side of it; anyone left out just hears the old offer ended
+            _tell(conn, league_id, tid, sorted(told), "trade_countered", f"{names[proposer]} countered your trade offer")
+            _tell(conn, league_id, counter_of, [p for p in before if p not in told], "trade_countered",
+                  f"{team_row(conn, league_id, proposer)['name']} countered the trade offer",
+                  body="The offer you were part of ended; they sent a different one.")
         others = " and ".join(names[t] for t in parties[1:])
-        _tell(conn, league_id, tid, parties[1:], "trade_offer",
+        _tell(conn, league_id, tid, [p for p in parties[1:] if p not in told], "trade_offer",
               f"Trade offer from {names[proposer]}" + (f" (with {others})" if len(parties) > 2 else ""))
-    return {"trade_id": tid, "teams": parties}
+    return {"trade_id": tid, "teams": parties, "countered": counter_of}
 
 
 def respond(conn: sqlite3.Connection, league_id: int, user_id: int, trade_id: int, accept: bool, now: datetime,

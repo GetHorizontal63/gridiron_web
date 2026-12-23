@@ -26,9 +26,9 @@ def get_summary(user=Depends(current_user), conn: sqlite3.Connection = Depends(g
 
 
 @router.get("")
-def get_notifications(limit: int = Query(service.LIST_LIMIT, ge=1, le=200), user=Depends(current_user),
+def get_notifications(limit: int = Query(service.LIST_LIMIT, ge=1, le=200), after: int = Query(0, ge=0), user=Depends(current_user),
                       conn: sqlite3.Connection = Depends(get_db)):
-    return service.listing(conn, user["id"], limit)
+    return service.listing(conn, user["id"], limit, after)
 
 
 @router.post("/read")

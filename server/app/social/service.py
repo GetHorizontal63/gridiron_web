@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ..db import transaction
 from ..leagues.service import LeagueError, role_in
+from ..notifications.service import notify_users
 
 CHAT_MAX = 1000          # characters in one chat message
 POST_TITLE_MAX = 120
@@ -37,6 +38,16 @@ def _clean(text: str | None, limit: int, what: str) -> str:
 def _my_team(conn: sqlite3.Connection, league_id: int, user_id: int) -> int | None:
     r = conn.execute("SELECT id FROM teams WHERE league_id = ? AND user_id = ? ORDER BY id LIMIT 1", (league_id, user_id)).fetchone()
     return r["id"] if r else None
+
+
+_BOARD = "/pages/my-team.html#/league/board"
+
+
+def _by(conn: sqlite3.Connection, league_id: int, user_id: int) -> str:
+    """How a writer is named in a notification: their team, else their name."""
+    r = conn.execute("""SELECT COALESCE((SELECT name FROM teams WHERE league_id = ? AND user_id = ? ORDER BY id LIMIT 1),
+                                         (SELECT display_name FROM users WHERE id = ?))""", (league_id, user_id, user_id)).fetchone()
+    return r[0] or "A member"
 
 
 _AUTHOR = """u.display_name AS author, t.id AS team_id, t.name AS team_name, t.abbrev AS team_abbrev, t.logo AS team_logo,
@@ -64,24 +75,30 @@ def chat_messages(conn: sqlite3.Connection, league_id: int, user_id: int, after:
         where += " AND m.id < ?"
         args.append(before)
     rows = conn.execute(
-        f"""SELECT m.id, m.user_id, m.body, m.created_at, {_AUTHOR}
+        f"""SELECT m.id, m.user_id, m.body, m.created_at, m.media_id, {_AUTHOR}
             FROM chat_messages m JOIN users u ON u.id = m.user_id LEFT JOIN teams t ON t.id = m.team_id
             WHERE {where} ORDER BY m.id DESC LIMIT ?""", (*args, limit)).fetchall()
     latest = conn.execute("SELECT MAX(id) FROM chat_messages WHERE league_id = ? AND deleted_at IS NULL", (league_id,)).fetchone()[0]
-    msgs = [{"id": r["id"], "body": r["body"], "at": r["created_at"], **_author(r, user_id)} for r in reversed(rows)]
+    from . import media
+    msgs = [{"id": r["id"], "body": r["body"], "at": r["created_at"], "media": media.by_id(conn, r["media_id"]), **_author(r, user_id)}
+            for r in reversed(rows)]
     return {"messages": msgs, "latest_id": latest or 0, "more": len(rows) == limit}
 
 
-def post_chat(conn: sqlite3.Connection, league_id: int, user_id: int, body: str) -> dict:
-    text = _clean(body, CHAT_MAX, "message")
+def post_chat(conn: sqlite3.Connection, league_id: int, user_id: int, body: str, media_id: int | None = None) -> dict:
+    from . import media
+    mid_media = media.attachable(conn, league_id, user_id, media_id)
+    text = (body or "").strip()[:CHAT_MAX + 1] if mid_media else _clean(body, CHAT_MAX, "message")
+    if len(text) > CHAT_MAX:
+        raise LeagueError(f"message is too long (at most {CHAT_MAX} characters)", 422)
     since = (datetime.now(timezone.utc) - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%S")
     recent = conn.execute("SELECT COUNT(*) FROM chat_messages WHERE league_id = ? AND user_id = ? AND created_at >= ?",
                           (league_id, user_id, since)).fetchone()[0]
     if recent >= CHAT_PER_MINUTE:
         raise LeagueError("slow down: too many messages in the last minute", 429)
     with transaction(conn):
-        mid = conn.execute("INSERT INTO chat_messages (league_id, user_id, team_id, body, created_at) VALUES (?, ?, ?, ?, ?)",
-                           (league_id, user_id, _my_team(conn, league_id, user_id), text, _now())).lastrowid
+        mid = conn.execute("INSERT INTO chat_messages (league_id, user_id, team_id, body, created_at, media_id) VALUES (?, ?, ?, ?, ?, ?)",
+                           (league_id, user_id, _my_team(conn, league_id, user_id), text, _now(), mid_media)).lastrowid
     return chat_messages(conn, league_id, user_id, after=mid - 1, limit=1)["messages"][0]
 
 
@@ -131,6 +148,9 @@ def create_post(conn: sqlite3.Connection, league_id: int, user_id: int, title: s
     with transaction(conn):
         pid = conn.execute("INSERT INTO board_posts (league_id, user_id, team_id, title, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                            (league_id, user_id, _my_team(conn, league_id, user_id), title, body, now, now)).lastrowid
+        # the whole league hears about a new post
+        everyone = [r["user_id"] for r in conn.execute("SELECT user_id FROM league_members WHERE league_id = ? AND user_id != ?", (league_id, user_id))]
+        notify_users(conn, league_id, everyone, "board_post", f"{_by(conn, league_id, user_id)} posted: {title}", body[:200], _BOARD)
     return board_post(conn, league_id, user_id, pid)
 
 
@@ -142,6 +162,12 @@ def reply(conn: sqlite3.Connection, league_id: int, user_id: int, post_id: int, 
         conn.execute("INSERT INTO board_replies (post_id, user_id, team_id, body, created_at) VALUES (?, ?, ?, ?, ?)",
                      (post_id, user_id, _my_team(conn, league_id, user_id), body, now))
         conn.execute("UPDATE board_posts SET updated_at = ? WHERE id = ?", (now, post_id))
+        # a reply: whoever wrote the post or replied to it before
+        post = conn.execute("SELECT user_id, title FROM board_posts WHERE id = ?", (post_id,)).fetchone()
+        thread = {post["user_id"]} | {r["user_id"] for r in conn.execute(
+            "SELECT user_id FROM board_replies WHERE post_id = ? AND deleted_at IS NULL", (post_id,))}
+        notify_users(conn, league_id, thread - {user_id}, "board_reply", f"{_by(conn, league_id, user_id)} replied to \u201c{post['title']}\u201d",
+                     body[:200], _BOARD)
     return board_post(conn, league_id, user_id, post_id)
 
 

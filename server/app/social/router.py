@@ -5,18 +5,25 @@ from __future__ import annotations
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, StrictBool, StrictStr
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, StrictBool, StrictInt, StrictStr
 
 from ..auth.deps import current_user
 from ..db import get_db
 from ..leagues import service as leagues
-from . import news, service
+from . import media, messages, news, service
 
 router = APIRouter(prefix="/api/leagues/{league_id}", tags=["social"])
+media_router = APIRouter(tags=["social"])
 
 
 class TextBody(BaseModel):
     body: StrictStr
+
+
+class MessageBody(BaseModel):
+    body: StrictStr = ""
+    media_id: StrictInt | None = None              # a picture, GIF or video uploaded with POST /media
 
 
 class PostBody(BaseModel):
@@ -39,6 +46,69 @@ def _member(conn: sqlite3.Connection, league_id: int, user) -> str:
     return _guard(leagues.require_member, conn, league_id, user["id"])
 
 
+# -- private messages ---------------------------------------------------------------------------------------------------------------
+
+
+@router.get("/messages")
+def get_threads(league_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Every other member, with your last message together and how many of theirs are unread."""
+    _member(conn, league_id, user)
+    return messages.threads(conn, league_id, user["id"])
+
+
+@router.get("/messages/{other_id}")
+def get_thread(league_id: int, other_id: int, after: int = Query(0, ge=0), before: int | None = Query(None, ge=1),
+               limit: int = Query(50, ge=1, le=200), user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Your thread with one member (marks their messages read). Poll with `after`; scroll back with `before`."""
+    _member(conn, league_id, user)
+    return _guard(messages.thread, conn, league_id, user["id"], other_id, after, before, limit)
+
+
+@router.post("/messages/{other_id}", status_code=201)
+def send_message(league_id: int, other_id: int, body: MessageBody, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    _member(conn, league_id, user)
+    return _guard(messages.send, conn, league_id, user["id"], other_id, body.body, body.media_id)
+
+
+# -- pictures, GIFs and short videos ----------------------------------------------------------------------------------------------
+
+
+@router.post("/media", status_code=201)
+async def upload_media(request: Request, league_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """The file itself is the request body. Pictures and GIFs up to 15 MB; MP4 / MOV videos up to 1080p, 30 fps, 60 s."""
+    import tempfile
+    from pathlib import Path
+    _member(conn, league_id, user)
+    data_dir = request.app.state.settings.db_path.parent
+    if int(request.headers.get("content-length") or 0) > media.MAX_UPLOAD:
+        raise HTTPException(413, "that file is too big")
+    fd, name = tempfile.mkstemp(dir=media.folder(data_dir), suffix=".part")
+    tmp, got = Path(name), 0
+    try:
+        with open(fd, "wb") as out:
+            async for chunk in request.stream():
+                got += len(chunk)
+                if got > media.MAX_UPLOAD:
+                    raise HTTPException(413, "that file is too big")
+                out.write(chunk)
+        if not got:
+            raise HTTPException(422, "the upload was empty")
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return _guard(media.save, conn, data_dir, league_id, user["id"], tmp)
+
+
+@media_router.get("/api/media/{file}", include_in_schema=False)
+def get_media(request: Request, file: str):
+    """A sent picture or video. The random file name is the permission (so <img> and <video> work in the phone app)."""
+    found = media.path_of(request.app.state.settings.db_path.parent, file)
+    if not found:
+        raise HTTPException(404, "not found")
+    path, mime = found
+    return FileResponse(path, media_type=mime, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
 # -- chat ---------------------------------------------------------------------------------------------------------------------------
 
 
@@ -51,9 +121,9 @@ def get_chat(league_id: int, after: int = Query(0, ge=0), before: int | None = Q
 
 
 @router.post("/chat", status_code=201)
-def post_chat(league_id: int, body: TextBody, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+def post_chat(league_id: int, body: MessageBody, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
     _member(conn, league_id, user)
-    return _guard(service.post_chat, conn, league_id, user["id"], body.body)
+    return _guard(service.post_chat, conn, league_id, user["id"], body.body, body.media_id)
 
 
 @router.delete("/chat/{message_id}", status_code=204)

@@ -41,11 +41,12 @@ def summary(conn: sqlite3.Connection, user_id: int) -> dict:
     return {"unread": r[0] or 0, "latest_id": r[1] or 0}
 
 
-def listing(conn: sqlite3.Connection, user_id: int, limit: int = LIST_LIMIT) -> dict:
+def listing(conn: sqlite3.Connection, user_id: int, limit: int = LIST_LIMIT, after: int = 0) -> dict:
+    """The newest `limit` notifications; `after`: only those newer than that id (the phone app's background check)."""
     rows = conn.execute(
         """SELECT n.id, n.league_id, l.name AS league_name, n.kind, n.title, n.body, n.link, n.created_at, n.read_at
            FROM notifications n LEFT JOIN leagues l ON l.id = n.league_id
-           WHERE n.user_id = ? ORDER BY n.id DESC LIMIT ?""", (user_id, limit)).fetchall()
+           WHERE n.user_id = ? AND n.id > ? ORDER BY n.id DESC LIMIT ?""", (user_id, after, limit)).fetchall()
     return {**summary(conn, user_id), "items": [{**dict(r), "read": r["read_at"] is not None} for r in rows]}
 
 

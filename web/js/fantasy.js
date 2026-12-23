@@ -40,6 +40,8 @@
         lock: '<svg class="i-lock" viewBox="0 0 24 24" role="img" aria-label="Locked"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
         pin: '<svg class="i-pin" viewBox="0 0 24 24" role="img" aria-label="Pinned"><path d="M9 3h6l-1 6 4 4H6l4-4zM12 13v8"/></svg>',
         chat: '<svg class="i-chat" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>',
+        mail: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18v12H3z"/><path d="M3 7l9 6 9-6"/></svg>',
+        clip: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>',
         back: '<svg class="i-back" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
         plus: '<svg class="i-act" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
         minus: '<svg class="i-act" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>',
@@ -160,6 +162,13 @@
         ELIGIBLE.FLEX = league.flex_positions ? String(league.flex_positions).split(',') : ['RB', 'WR', 'TE'];   // the league's FLEX positions
         state.ctx = { at: Date.now(), me, leagues, leagueId: m.league_id, league, teams, role: league.your_role,
                       myTeam: teams.find(t => t.is_yours) || null, byId: Object.fromEntries(teams.map(t => [t.id, t])) };
+        // the phone app talks to a league server: the player card reads that server's player files (this league's scoring)
+        // and this league's own league.db, as My Team does on the server's own site
+        if (!sameOrigin() && server()) {
+            window.PLAYER_STATS_URL = `${server()}/api/leagues/${m.league_id}/player_stats`;
+            if (!window.LEAGUE_DB_FALLBACK) window.LEAGUE_DB_FALLBACK = window.LEAGUE_DB_URL;
+            window.LEAGUE_DB_URL = `${server()}/api/leagues/${m.league_id}/history/league.db`;
+        }
         return state.ctx;
     }
     const isCommish = () => !!state.ctx && state.ctx.role === 'commissioner';
@@ -234,7 +243,9 @@
         orderClaims: (teamId, ids) => api(L(`/teams/${teamId}/waiver-claims/order`), { method: 'PUT', body: { ids } }),
         propose: (to, give, get, note) => api(L('/trades'), { method: 'POST', body: { from_team_id: state.ctx.myTeam.id, to_team_id: to, give, get, note: note || null } }),
         trade: (id, verb) => api(L(`/trades/${id}/${verb}`), { method: 'POST', body: {} }),
-        chat: text => api(L('/chat'), { method: 'POST', body: { body: text } }),
+        chat: (text, mediaId) => api(L('/chat'), { method: 'POST', body: { body: text, media_id: mediaId || null } }),
+        pm: (to, text, mediaId) => api(L(`/messages/${to}`), { method: 'POST', body: { body: text, media_id: mediaId || null } }),
+        upload: file => uploadMedia(file),
         editTeam: (teamId, changes) => api(L(`/teams/${teamId}`), { method: 'PATCH', body: changes }),
         uploadLogo: (teamId, file) => new Promise((ok, no) => {
             if (file.size > 2 * 1024 * 1024) return no(new Error('The logo must be 2 MB or smaller.'));
@@ -592,13 +603,57 @@
         while (el.scrollWidth > el.clientWidth + 1 && s > min) el.style.fontSize = `${--s}px`;
     }
     function stopTimers() { state.timers.forEach(clearInterval); state.timers = []; }
-    // a chat log inside `log` (any layout): polls every 5 s while the element is on the page
-    function runChat(log, bubble, emptyHtml) {
+    // pictures, GIFs and short videos in chat and private messages (the server checks the limits too)
+    const VIDEO_LIMITS = { long: 1920, short: 1080, seconds: 60 };
+    const mediaSrc = m => (sameOrigin() ? '' : server()) + m.url;
+    const mediaHtml = m => !m ? '' : m.kind === 'video'
+        ? `<video class="mt-media" src="${esc(mediaSrc(m))}" controls playsinline preload="metadata"></video>`
+        : `<img class="mt-media" src="${esc(mediaSrc(m))}" alt="" loading="lazy" data-act="media-view" data-src="${esc(mediaSrc(m))}">`;
+    function videoMeta(file) {
+        return new Promise(ok => {
+            const v = document.createElement('video'), url = URL.createObjectURL(file);
+            v.preload = 'metadata'; v.muted = true;
+            v.onloadedmetadata = () => { ok({ w: v.videoWidth, h: v.videoHeight, s: v.duration }); URL.revokeObjectURL(url); };
+            v.onerror = () => { ok(null); URL.revokeObjectURL(url); };
+            v.src = url;
+        });
+    }
+    async function uploadMedia(file) {
+        if (/^video\//.test(file.type)) {
+            const m = await videoMeta(file);
+            if (m && (Math.max(m.w, m.h) > VIDEO_LIMITS.long || Math.min(m.w, m.h) > VIDEO_LIMITS.short)) throw new Error(`Videos can be at most 1080p (this one is ${m.w}x${m.h}).`);
+            if (m && m.s > VIDEO_LIMITS.seconds + 0.5) throw new Error(`Videos can be at most 60 seconds long (this one is ${Math.round(m.s)}).`);
+        }
+        const headers = { Accept: 'application/json', 'Content-Type': file.type || 'application/octet-stream' };
+        if (!sameOrigin()) headers['X-Gridiron-App'] = '1';
+        if (token() && !sameOrigin()) headers.Authorization = 'Bearer ' + token();
+        let r;
+        try { r = await fetch(server() + L('/media'), { method: 'POST', headers, body: file, credentials: sameOrigin() ? 'same-origin' : 'omit' }); }
+        catch (_) { throw new ApiError(0, 'The upload didn\'t reach the league server. Check your connection.'); }
+        const data = await r.json().catch(() => null);
+        if (!r.ok) throw new ApiError(r.status, (data && typeof data.detail === 'string' && data.detail) || `Upload failed (${r.status})`);
+        return data;
+    }
+    // the chosen attachment waits in the composer until Send
+    function attachChip(box) {
+        const at = box.querySelector('[data-att]');
+        if (!at) return;
+        const m = state.attach;
+        at.hidden = !m;
+        at.innerHTML = !m ? '' : m.busy ? '<span>Uploading...</span>'
+            : `${m.kind === 'video' ? '<span>Video</span>' : `<img src="${esc(mediaSrc(m))}" alt="">`}<button type="button" class="mt-link" data-act="chat-unattach" aria-label="Remove the attachment">Remove</button>`;
+    }
+    const attachBtn = () => `<button type="button" class="mt-iconbtn mt-attach" data-act="chat-attach" aria-label="Attach a picture, GIF or video" title="Picture, GIF or video (up to 1080p, 30 fps, 60 s)">${ICON.clip}</button>`;
+
+    // a chat log inside `log` (any layout): polls every 5 s while the element is on the page. `path`: the league chat,
+    // or one private thread (/messages/<user id>)
+    function runChat(log, bubble, emptyHtml, path = '/chat') {
         let latest = 0;
+        state.attach = null;
         const load = async (first) => {
             if (!document.body.contains(log)) return stopTimers();
             try {
-                const r = await api(L(`/chat?after=${first ? 0 : latest}`));
+                const r = await api(L(`${path}?after=${first ? 0 : latest}`));
                 if (first) log.innerHTML = r.messages.length ? '' : emptyHtml;
                 if (r.messages.length) {
                     if (!first && log.querySelector('[data-empty]')) log.innerHTML = '';
@@ -639,12 +694,34 @@
                 return true;
             }
             case 'chat-send': {
-                const box = root.querySelector('[data-chat-in]'), text = box.value.trim();
-                if (!text) return true;
+                const wrap = el.closest('[data-composer]') || root, box = wrap.querySelector('[data-chat-in]'), text = box.value.trim();
+                const att = state.attach && !state.attach.busy ? state.attach : null, to = Number(wrap.dataset.to || 0);
+                if (!text && !att) return true;
+                if (state.attach && state.attach.busy) { toast('Wait for the upload to finish'); return true; }
                 el.disabled = true;
-                try { await actions.chat(text); box.value = ''; if (state.chatReload) state.chatReload(); } catch (err) { fail(err); }
+                try {
+                    await (to ? actions.pm(to, text, att && att.id) : actions.chat(text, att && att.id));
+                    box.value = ''; state.attach = null; attachChip(wrap);
+                    if (state.chatReload) state.chatReload();
+                } catch (err) { fail(err); }
                 el.disabled = false; return true;
             }
+            case 'chat-attach': {
+                const wrap = el.closest('[data-composer]') || root;
+                const pick = document.createElement('input');
+                pick.type = 'file'; pick.accept = 'image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime';
+                pick.onchange = async () => {
+                    const f = pick.files[0];
+                    if (!f) return;
+                    state.attach = { busy: true }; attachChip(wrap);
+                    try { state.attach = await uploadMedia(f); } catch (err) { state.attach = null; fail(err); }
+                    attachChip(wrap);
+                };
+                pick.click();
+                return true;
+            }
+            case 'chat-unattach': { state.attach = null; attachChip(el.closest('[data-composer]') || root); return true; }
+            case 'media-view': sheet('', `<img class="mt-media-full" src="${esc(el.dataset.src)}" alt="">`, [{ label: 'Close' }], null, cfg.wideSheets); return true;
             case 'team-save': {
                 const f = el.closest('form'), val = k => f.querySelector(`[data-tf=${k}]`).value.trim();
                 run(async () => { await actions.editTeam(Number(el.dataset.team), { name: val('name'), abbrev: val('abbrev').toUpperCase(), owner_name: val('owner_name') }); state.ctx = null; }, 'Team saved');
@@ -698,7 +775,7 @@
         const facts = [team.owner_name, st ? record(st) : '', st ? `${ordinal(st.rank)} ${st.division || ''}`.trim() : '', st ? `${one(st.points_for)} PF` : ''].filter(Boolean);
         return `<div class="mt-top">
             ${view === 'matchup' ? '' : `<div class="mt-headrow"><div class="mt-headtxt"><h1 class="mt-name">${esc(team.name)}</h1><small>${facts.map(esc).join(' · ')}</small></div>
-                <a class="mt-iconbtn" href="${href('roster', 'chat')}" aria-label="League chat">${ICON.chat}</a></div>`}
+                <span class="mt-headbtns"><a class="mt-iconbtn" href="${href('roster', 'messages')}" aria-label="Messages">${ICON.mail}</a><a class="mt-iconbtn" href="${href('roster', 'chat')}" aria-label="League chat">${ICON.chat}</a></span></div>`}
             <nav class="mt-tabs${drafting() ? ' five' : ''}">${(drafting() ? [...TABS.slice(0, 3), ['draft', 'Draft'], TABS[3]] : TABS).map(([k, l]) => `<a href="${href(k)}" class="${k === view ? 'on' : ''}">${l}</a>`).join('')}</nav>
         </div><div class="mt-body">${inner}</div>`;
     }
@@ -746,10 +823,12 @@
             mine ? cached(L(`/trades?team_id=${team.id}`)).catch(() => []) : [],
             mine ? cached(L(`/teams/${team.id}/waiver-claims`)).catch(() => []) : [],
             cached(L('/waivers')).catch(() => ({ order: [] }))]);
+        const pms = await api(L('/messages')).catch(() => ({ unread: 0 }));
         const offers = trades.filter(t => t.status === 'proposed' && t.parties.some(p => p.team_id === team.id && p.response === 'pending')).length;
         const p = { team: mine ? '' : team.id };
         const row = chips([
             ['chat', 'Chat', href('roster', 'chat', p)],
+            ['messages', 'Messages', href('roster', 'messages'), pms.unread || ''],
             ['achievements', 'Achievements', href('roster', 'achievements', p)],
             ['news', 'News', href('roster', 'news', p)],
             ['waivers', 'Waivers', href('roster', 'waivers', p), mine ? claims.length || '' : ''],
@@ -989,6 +1068,17 @@
         const back = mine ? {} : { team: team.id };
         switch (panel) {
             case 'chat': return panelHead('League Chat', 'roster', back) + chatHtml();
+            case 'messages': {
+                const withId = Number(q.get('with') || 0);
+                if (!withId) {
+                    const t = await api(L('/messages'));
+                    return panelHead('Messages', 'roster', back) + (t.threads.length ? threadList(t, id => href('roster', 'messages', { with: id })) : empty('Nobody else is in the league yet'));
+                }
+                const t = await api(L('/messages'));
+                const who = t.threads.find(x => x.user_id === withId);
+                state.pmWith = who || null;
+                return panelHead(who ? (who.team ? who.team.name : who.name) : 'Messages', 'roster', {}, 'messages') + chatHtml(withId, 'Message ' + (who ? who.name : ''));
+            }
             case 'team': {
                 if (!mine) return panelHead('Edit Team', 'roster', back) + '<p class="mt-p">You can only edit your own team.</p>';
                 const t = state.ctx.byId[team.id] || team;
@@ -1084,11 +1174,18 @@
     }
 
     // ------------------------------------------------------------------ chat
-    const chatHtml = () => `<div class="mt-chat"><div class="mt-chat-log" id="mt-chat-log"><div class="mt-loading">Loading chat...</div></div>
-        <div class="mt-chat-box"><textarea data-chat-in id="mt-chat-in" rows="1" maxlength="1000" placeholder="Message the league"></textarea><button class="mt-btn primary" data-act="chat-send">Send</button></div></div>`;
+    const chatHtml = (to = 0, placeholder = 'Message the league') => `<div class="mt-chat"><div class="mt-chat-log" id="mt-chat-log"${to ? ` data-thread="${to}"` : ''}><div class="mt-loading">Loading...</div></div>
+        <div class="mt-chat-box" data-composer${to ? ` data-to="${to}"` : ''}>${attachBtn()}<div class="mt-att" data-att hidden></div><textarea data-chat-in id="mt-chat-in" rows="1" maxlength="${to ? 2000 : 1000}" placeholder="${esc(placeholder)}"></textarea><button class="mt-btn primary" data-act="chat-send">Send</button></div></div>`;
     const chatBubble = m => `<div class="mt-msg${m.mine ? ' mine' : ''}">${m.mine ? '' : teamLogo(m.team || { name: m.author })}
-        <div class="mt-msg-b"><small>${esc(m.team ? m.team.name : m.author)} · ${esc(when(m.at))}</small><p>${esc(m.body)}</p>
+        <div class="mt-msg-b"><small>${esc(m.team ? m.team.name : m.author)} · ${esc(when(m.at))}</small>${mediaHtml(m.media)}${m.body ? `<p>${esc(m.body)}</p>` : ''}
         ${m.mine || isCommish() ? `<button class="mt-link" data-act="chat-del" data-id="${m.id}">Delete</button>` : ''}</div></div>`;
+    // a private thread: the other member's team beside their messages
+    const pmBubble = who => m => `<div class="mt-msg${m.mine ? ' mine' : ''}">${m.mine ? '' : teamLogo((who && who.team) || { name: who ? who.name : '' })}
+        <div class="mt-msg-b"><small>${esc(m.mine ? 'You' : who ? (who.team ? who.team.name : who.name) : '')} · ${esc(when(m.at))}</small>${mediaHtml(m.media)}${m.body ? `<p>${esc(m.body)}</p>` : ''}</div></div>`;
+    // the list of private threads (everyone else in the league)
+    const threadList = (t, link) => `<div class="mt-list mt-threads">${t.threads.map(x => `<a class="mt-row mt-thread${x.unread ? ' unread' : ''}" href="${link(x.user_id)}">
+        ${teamLogo(x.team || { name: x.name })}<span class="mt-thread-t"><b>${esc(x.team ? x.team.name : x.name)}</b><small>${esc(x.last ? (x.last.mine ? 'You: ' : '') + x.last.body : x.team ? x.name : 'Commissioner')}</small></span>
+        <span class="mt-thread-r">${x.last ? `<small>${esc(when(x.last.at))}</small>` : ''}${x.unread ? `<em>${x.unread}</em>` : ''}</span></a>`).join('')}</div>`;
 
     // ------------------------------------------------------------------ MATCHUP (starters only: no bench)
     async function matchupView(team, q) {
@@ -1748,6 +1845,7 @@
             root.innerHTML = shell(view, team, st, inner);
             fitText(root.querySelector('.mt-name'), 14);
             if (route.panel === 'chat') { const log = root.querySelector('#mt-chat-log'); if (log) runChat(log, chatBubble, empty('No messages yet', 'Say something.')); }
+            if (route.panel === 'messages') { const log = root.querySelector('#mt-chat-log[data-thread]'); if (log) runChat(log, pmBubble(state.pmWith), empty('No messages yet', 'Only the two of you see this thread.'), `/messages/${log.dataset.thread}`); }
         } catch (e) {
             if (mine !== renderToken) return;
             if (e.status === 401 || !signedIn()) { root.innerHTML = loginView('Your session ended: sign in again.'); bindLogin(root, refresh); return; }
@@ -1765,6 +1863,7 @@
             SLOT_ORDER, POSITIONS, FILTERS, DAYS, TIEBREAKS, canSlot, lineupRows, canMove, movePlayer, moveTargets, rosterRoom,
             actions, addOrClaim, confirmDrop, waiverRule, txLabel, describeTx, winProb, projectedBracket, bracketData, bracketList, serverBrackets, playoffCut, matchupData,
             tradeGroups, tradeStatus, tradeVerbs, settingsData, settingsBody, toLocalInput, commonAction, playerAction, playerWhere, runChat, stopTimers,
+            mediaHtml, attachBtn, pmBubble, uploadMedia,
             toast, fail, sheet, confirmSheet, activity, linkSheet, fitText, playerCard, playoffPicture, playoffGames, playerIcon, findPlayers, seasonMetrics, weekCharts, BAND_COL, cssVar, statParts
         }
     };

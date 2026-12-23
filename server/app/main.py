@@ -28,6 +28,7 @@ from .export.history import Exporter
 from .export.router import router as export_router
 from .live.service import Broadcaster, run_live
 from .draft.service import run_draft_clock
+from .notifications.alerts import run_alerts
 from .gamedata.poller import run_poller
 from .gamedata.providers.espn import EspnProvider
 from .gamedata.providers.sleeper import SleeperProvider
@@ -39,7 +40,7 @@ from .matchups.router import router as matchups_router
 from .notifications.router import router as notifications_router
 from .setup.router import router as setup_router
 from .site.router import router as site_router
-from .social.router import router as social_router
+from .social.router import media_router, router as social_router
 from .rosters.lifecycle import run_lifecycle
 from .rosters.router import router as rosters_router
 from .scoring.router import router as scoring_router
@@ -74,6 +75,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             tasks.append(asyncio.create_task(
                 run_lifecycle(settings.db_path, app.state.gamedata, settings.lifecycle_interval)))
             tasks.append(asyncio.create_task(run_draft_clock(settings.db_path, lambda: app.state.clock())))
+            # score updates at their Eastern times (notifications/alerts.py)
+            tasks.append(asyncio.create_task(run_alerts(settings.db_path, lambda: app.state.gamedata, lambda: app.state.clock())))
             # past seasons' stat lines for the draft room (2011 on; fetched once, then topped up)
             tasks.append(asyncio.create_task(run_history(settings.db_path, lambda: app.state.gamedata)))
             # live scoring: every 15 s at game time, rescore the current week, write it, push the changes
@@ -119,6 +122,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     app.include_router(gamedata_router)
+    app.include_router(media_router)
     app.include_router(auth_router)
     app.include_router(leagues_router)
     app.include_router(league_history_router)

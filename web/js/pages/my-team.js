@@ -102,13 +102,16 @@
             C.cached(C.L('/waivers')).catch(() => ({ order: [] }))]);
         const offers = trades.filter(t => t.status === 'proposed' && t.parties.some(p => p.team_id === team.id && p.response === 'pending')).length;
         const p = { team: mine ? '' : team.id };
-        const bar = seg([['', 'Lineup', href('roster', '', p)], ['chat', 'Chat', href('roster', 'chat', p)], ['achievements', 'Achievements', href('roster', 'achievements', p)],
+        const pmUnread = S.ctx.myTeam || C.isCommish() ? (await C.api(C.L('/messages')).catch(() => ({ unread: 0 }))).unread : 0;
+        const bar = seg([['', 'Lineup', href('roster', '', p)], ['chat', 'Chat', href('roster', 'chat', p)], ['messages', 'Messages', href('roster', 'messages'), pmUnread || ''],
+            ['achievements', 'Achievements', href('roster', 'achievements', p)],
             ['news', 'News', href('roster', 'news', p)],
             ['waivers', 'Waivers', href('roster', 'waivers', p), mine ? claims.length || '' : ''],
             ...(mine ? [['trades', 'Trade Offers', href('roster', 'trades'), offers || ''], ['team', 'Edit Team', href('roster', 'team')]] : [])], sub === 'claims' ? 'waivers' : sub === 'trade' ? 'trades' : sub || '', 'mtd-full');
         const viewing = mine || !S.ctx.myTeam ? '' : `<div class="mtd-viewing"><span>Viewing ${esc(team.owner_name || team.name)}'s team</span><a class="btn btn-outline mtd-btn" href="${href('roster')}">Back to my team</a></div>`;
         const head = `<div class="mtd-bar">${bar}</div>${viewing}`;
         if (sub === 'trade') return head + tradesHost({ with: q.get('with') || '', new: 1 });
+        if (sub === 'messages') return head + await messagesView(q);
         if (sub) return head + await rosterSub(sub, team, mine, waivers);
         const lg = S.ctx.league;
         const [roster, stats, week] = await Promise.all([C.api(C.L(`/teams/${team.id}/roster`)), C.api(C.L(`/teams/${team.id}/player-stats`)).catch(() => ({ players: {} })),
@@ -327,6 +330,21 @@
         if (pl) playerModal(pl, S.plist.stats[pid]);
     }
 
+    // private messages: every other member of the league on the left, the open thread on the right
+    async function messagesView(q) {
+        const t = await C.api(C.L('/messages'));
+        if (!t.threads.length) return panel('Messages', empty('Nobody else is in the league yet', 'Threads show up here once managers join.'));
+        const withId = Number(q.get('with') || 0) || (t.threads[0] && t.threads[0].user_id);
+        const who = t.threads.find(x => x.user_id === withId) || t.threads[0];
+        S.pmWith = who;
+        const list = t.threads.map(x => `<a class="mtd-thread${x.user_id === who.user_id ? ' on' : ''}${x.unread ? ' unread' : ''}" href="${href('roster', 'messages', { with: x.user_id })}">
+            ${C.teamLogo(x.team || { name: x.name }, 'mtd-logo')}<span class="mtd-thread-t"><b>${esc(x.team ? x.team.name : x.name)}</b><small>${esc(x.last ? (x.last.mine ? 'You: ' : '') + x.last.body : x.team ? x.name : 'Commissioner')}</small></span>
+            ${x.unread ? `<em>${x.unread}</em>` : ''}</a>`).join('');
+        return `<div class="mtd-pm">${panel('Messages', `<div class="mtd-threads">${list}</div>`)}
+            ${panel(who.team ? who.team.name : who.name, `<div class="mtd-chat"><div class="mtd-chat-log" id="mtd-chat-log" data-thread="${who.user_id}"><p class="mtd-note">Loading...</p></div>
+                <div class="mtd-chat-box" data-composer data-to="${who.user_id}">${C.attachBtn()}<div class="mt-att" data-att hidden></div><textarea data-chat-in rows="2" maxlength="2000" placeholder="Message ${esc(who.name)}"></textarea>${btn('Send', 'chat-send', '', 'accent')}</div></div>`)}</div>`;
+    }
+
     async function rosterSub(sub, team, mine, waivers) {
         switch (sub) {
             case 'team': {
@@ -342,7 +360,7 @@
                         <div class="mtd-te-save">${btn('Save', 'team-save', `data-team="${t.id}"`, 'accent')}</div>`) + `</form>`;
             }
             case 'chat': return panel('League chat', `<div class="mtd-chat"><div class="mtd-chat-log" id="mtd-chat-log"><p class="mtd-note">Loading chat...</p></div>
-                <div class="mtd-chat-box"><textarea data-chat-in rows="2" maxlength="1000" placeholder="Message the league"></textarea>${btn('Send', 'chat-send', '', 'accent')}</div></div>`);
+                <div class="mtd-chat-box" data-composer>${C.attachBtn()}<div class="mt-att" data-att hidden></div><textarea data-chat-in rows="2" maxlength="1000" placeholder="Message the league"></textarea>${btn('Send', 'chat-send', '', 'accent')}</div></div>`);
             case 'achievements': {
                 const a = await C.api(C.L(`/achievements?team_id=${team.id}`));
                 const s = a.teams[0];
@@ -786,7 +804,9 @@
         return { view: VIEWS.some(v => v[0] === view) ? view : 'roster', sub, query: new URLSearchParams(qs) };
     }
     const chatBubble = m => `<div class="mtd-msg${m.mine ? ' mine' : ''}"><div class="mtd-msg-by"><b>${esc(m.team ? m.team.name : m.author)}</b><small>${esc(C.when(m.at))}</small>
-        ${m.mine || C.isCommish() ? `<button type="button" class="mtd-x" data-act="chat-del" data-id="${m.id}">Delete</button>` : ''}</div><p>${esc(m.body)}</p></div>`;
+        ${m.mine || C.isCommish() ? `<button type="button" class="mtd-x" data-act="chat-del" data-id="${m.id}">Delete</button>` : ''}</div>${C.mediaHtml(m.media)}${m.body ? `<p>${esc(m.body)}</p>` : ''}</div>`;
+    const pmBubble = who => m => `<div class="mtd-msg${m.mine ? ' mine' : ''}"><div class="mtd-msg-by"><b>${esc(m.mine ? 'You' : who ? (who.team ? who.team.name : who.name) : '')}</b><small>${esc(C.when(m.at))}</small></div>
+        ${C.mediaHtml(m.media)}${m.body ? `<p>${esc(m.body)}</p>` : ''}</div>`;
     async function route() {
         C.stopTimers();
         if (S.draftStop) { S.draftStop(); S.draftStop = null; }
@@ -822,7 +842,8 @@
             const dr = root.querySelector('#mtd-ffl-draft');
             if (dr) mountDraft(dr);
             const log = root.querySelector('#mtd-chat-log');
-            if (log) C.runChat(log, chatBubble, '<p class="mtd-note" data-empty>No messages yet. Say something.</p>');
+            if (log && log.dataset.thread) C.runChat(log, pmBubble(S.pmWith), '<p class="mtd-note" data-empty>No messages yet. Only the two of you see this thread.</p>', `/messages/${log.dataset.thread}`);
+            else if (log) C.runChat(log, chatBubble, '<p class="mtd-note" data-empty>No messages yet. Say something.</p>');
         } catch (e) {
             if (mine !== token) return;
             if (e.status === 401 || !C.signedIn()) { loginView('Your session ended: sign in again.'); return; }

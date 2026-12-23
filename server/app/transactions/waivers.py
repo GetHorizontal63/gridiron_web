@@ -185,4 +185,15 @@ def process_waivers(conn: sqlite3.Connection, league_id: int, now: datetime, loc
             else:
                 notify_teams(conn, league_id, [c["team_id"]], "waiver_failed", f"Waiver claim for {c['name']} didn't go through",
                              c["reason"], f"/pages/members/lineup.html?league={league_id}")
+        # the whole league hears who got whom
+        claims = conn.execute(
+            '''SELECT t.name AS team, p.name AS player, d.name AS dropped FROM waiver_claims c JOIN teams t ON t.id = c.team_id
+               JOIN players p ON p.id = c.add_player_id LEFT JOIN players d ON d.id = c.drop_player_id
+               WHERE c.league_id = ? AND c.processed_at = ? AND c.status = 'won' ORDER BY c.id''', (league_id, stamp)).fetchall()
+        if claims:
+            lines = [f"{c['team']} added {c['player']}" + (f" (dropped {c['dropped']})" if c["dropped"] else "") for c in claims]
+            everyone = [r["id"] for r in conn.execute("SELECT id FROM teams WHERE league_id = ?", (league_id,))]
+            notify_teams(conn, league_id, everyone, "waiver_results",
+                         f"Waivers: {len(claims)} claim{'s' if len(claims) != 1 else ''} went through", "; ".join(lines),
+                         f"/pages/members/transactions.html?league={league_id}")
     return {"won": won, "failed": failed, "cleared": cleared}

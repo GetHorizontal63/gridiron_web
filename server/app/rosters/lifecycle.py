@@ -19,6 +19,7 @@ from ..transactions import trades as trade_rules, waivers as waiver_rules
 from ..brackets.service import ensure_brackets, refresh as refresh_brackets
 from ..matchups.service import record_week_scores, weeks_missing_scores
 from .service import LAST_WEEK, finalize_week, lock_week, locked_teams, normalize_status
+from ..notifications.alerts import health_changes, standings_update
 
 log = logging.getLogger("rosters.lifecycle")
 _REGISTRY_POSITIONS = {"QB", "RB", "WR", "TE", "K", "P"}  # from the Sleeper registry; D/ST and HC come from teamplayers
@@ -44,6 +45,8 @@ async def advance_league(conn: sqlite3.Connection, svc: GameDataService, league:
             if finalize_week(conn, league["id"], w):
                 did.append(f"finalized week {w}")
                 record_week_scores(conn, league["id"], w, stats)
+                with conn:                                     # each manager: where they stand, who leads their division
+                    standings_update(conn, league["id"], w)
                 continue
         break
     return did
@@ -53,9 +56,16 @@ def refresh_injuries(conn: sqlite3.Connection, injuries: list) -> int:
     """Set every rostered real player's injury status from the injury report (absent = healthy)."""
     reported = {int(i.player_id): normalize_status(i.status) for i in injuries if str(i.player_id).lstrip("-").isdigit()}
     rostered = [r["player_id"] for r in conn.execute("SELECT DISTINCT player_id FROM roster_entries WHERE player_id > 0")]
-    for pid in rostered:
-        conn.execute("UPDATE players SET injury_status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') "
-                     "WHERE id = ?", (reported.get(pid, "ACTIVE"), pid))
+    before = {r["id"]: r["injury_status"] for r in conn.execute(
+        "SELECT id, injury_status FROM players WHERE id IN (SELECT player_id FROM roster_entries WHERE player_id > 0)")}
+    changes = {}
+    with conn:
+        for pid in rostered:
+            new = reported.get(pid, "ACTIVE")
+            conn.execute("UPDATE players SET injury_status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') "
+                         "WHERE id = ?", (new, pid))
+            changes[pid] = (before.get(pid), new)
+        health_changes(conn, changes)          # an upgrade or downgrade: the manager who has him hears about it
     return len(rostered)
 
 

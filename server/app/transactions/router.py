@@ -51,6 +51,7 @@ class TradeBody(BaseModel):
     items: list[TradeItem] | None = None         # any number of teams: every player and where he goes
     drops: list[StrictInt] = []                  # players the proposing team releases when the trade goes through
     note: StrictStr | None = None
+    counter_of: StrictInt | None = None          # the offer to this team that this one counters (it ends)
 
 
 class AcceptBody(BaseModel):
@@ -184,11 +185,11 @@ async def propose_trade(request: Request, league_id: int, body: TradeBody, user=
     _member(conn, league_id, user)
     if body.items is not None:
         return _guard(trades.propose_items, conn, league_id, user["id"], body.from_team_id,
-                      [i.model_dump() for i in body.items], body.note, _now(request), None, body.drops)
+                      [i.model_dump() for i in body.items], body.note, _now(request), None, body.drops, body.counter_of)
     if body.to_team_id is None:
         raise HTTPException(422, "to_team_id (or items) is required")
     return _guard(trades.propose, conn, league_id, user["id"], body.from_team_id, body.to_team_id, body.give, body.get, body.note,
-                  _now(request), None, body.drops)
+                  _now(request), None, body.drops, body.counter_of)
 
 
 @router.post("/trade-analysis")
