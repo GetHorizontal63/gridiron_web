@@ -254,7 +254,7 @@ body.mtd-draftpage #content > .wrap{max-width:none;padding:0 24px 16px}
     body.mtd-draftpage #content > .wrap{height:100%;display:flex;flex-direction:column}
     body.mtd-draftpage #mtd-root,body.mtd-draftpage .mtd-draft,body.mtd-draftpage #mtd-ffl-draft,body.mtd-draftpage .gx .dr{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
     body.mtd-draftpage .mtd-dpbar,body.mtd-draftpage .gx .dr > :not(.dr-layout){flex-shrink:0}
-    body.mtd-draftpage .gx .dr-layout{flex:1 1 auto;height:auto;min-height:0}
+    body.mtd-draftpage .gx .dr-layout{flex:1 1 auto;height:auto;min-height:0;margin-top:12px}
 }
 /* every column ends on the same line at the bottom of the window: the roster panel, the picks panel and the middle
    view's last box all stretch to it, and each scrolls inside itself (the position limits keep their size) */
@@ -278,12 +278,17 @@ body.mtd-draftpage #content > .wrap{max-width:none;padding:0 24px 16px}
     body.mtd-draftpage .gx .dr-side,body.mtd-draftpage .gx .dr-picks{overflow:hidden;max-height:none}
     body.mtd-draftpage .gx .dr-main > .stack:has(> .dr-scroll){height:100%}
 }
-.mtd-dpbar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:16px;height:56px}
+.mtd-dpbar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:16px;height:52px}
+.mtd-dpgear{flex:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer}
+.mtd-dpgear svg{width:18px;height:18px;transition:transform .2s}
+.mtd-dpgear:hover,.mtd-dpgear.on{border-color:var(--accent);color:var(--accent)}
+.mtd-dpgear.on svg{transform:rotate(45deg)}
 .mtd-dpback{justify-self:start;display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 16px 0 10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:11px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;white-space:nowrap}
 .mtd-dpback svg{width:16px;height:16px}
 .mtd-dpback:hover{border-color:var(--accent);color:var(--accent)}
 .mtd-dpbar b{font-family:var(--display);font-size:24px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;white-space:nowrap}
-.mtd-dpbar span{justify-self:end;min-width:0;max-width:100%;color:var(--muted);font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mtd-dpright{justify-self:end;display:flex;align-items:center;gap:12px;min-width:0;max-width:100%}
+.mtd-dpright > span{min-width:0;color:var(--muted);font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mtd-draft .dr-plink{background:none;border:0;padding:0;font:inherit;font-weight:700;color:var(--text);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
 .mtd-draft .dr-plink:hover{color:var(--accent);text-decoration:underline}
 .mtd-pm-bar{display:block;height:8px;border-radius:4px;background:var(--surface-2,rgba(127,127,127,.15));overflow:hidden}

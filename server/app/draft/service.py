@@ -283,26 +283,62 @@ def resume(conn: sqlite3.Connection, league_id: int, user_id: int, now: datetime
     return {"status": "live", "pick_deadline": iso(deadline)}
 
 
+def autodraft_teams(conn: sqlite3.Connection, draft_id: int) -> list[int]:
+    return [r[0] for r in conn.execute("SELECT team_id FROM draft_autodraft WHERE draft_id = ? ORDER BY team_id", (draft_id,))]
+
+
+def _due(conn: sqlite3.Connection, d: sqlite3.Row | None, now: datetime) -> datetime | None:
+    """When the pick on the clock is to be made automatically: its deadline once that has passed, or now when its team is
+    on autodraft. None while it is still a manager's to make."""
+    if d is None or d["status"] != "live":
+        return None
+    deadline = parse_iso(d["pick_deadline"])
+    if deadline <= now:
+        return deadline
+    on = conn.execute("""SELECT 1 FROM draft_picks k JOIN draft_autodraft a ON a.draft_id = k.draft_id AND a.team_id = k.team_id
+                         WHERE k.draft_id = ? AND k.pick_no = ?""", (d["id"], d["current_pick"])).fetchone()
+    return now if on else None
+
+
 def advance(conn: sqlite3.Connection, league_id: int, now: datetime) -> int:
-    """Make the automatic pick for every expired clock. Returns picks made. Safe to call any time, any number of times.
-    After downtime it catches up pick by pick, each new deadline chained from the last, so timing stays fair."""
+    """Make the automatic pick for every expired clock and every team on autodraft. Returns picks made. Safe to call any
+    time, any number of times. After downtime it catches up pick by pick, each new deadline chained from the last, so timing
+    stays fair."""
     made = 0
     while True:
         d = conn.execute("SELECT * FROM drafts WHERE league_id = ?", (league_id,)).fetchone()
-        if d is None or d["status"] != "live" or parse_iso(d["pick_deadline"]) > now:
+        if _due(conn, d, now) is None:
             return made
-        deadline = parse_iso(d["pick_deadline"])
         with transaction(conn):
             d = _draft(conn, league_id)
-            if d["status"] != "live" or parse_iso(d["pick_deadline"]) > now:
+            at = _due(conn, d, now)
+            if at is None:
                 return made  # another request got here first
             pick = conn.execute("SELECT * FROM draft_picks WHERE draft_id = ? AND pick_no = ?", (d["id"], d["current_pick"])).fetchone()
             player_id = choose_auto(conn, d, pick["team_id"])
             if player_id is None:
                 raise LeagueError("no legal player is left to auto-pick", 409)
-            _execute_pick(conn, _league(conn, league_id), d, pick, player_id, deadline, auto=True, user_id=None,
-                          next_deadline=deadline + timedelta(seconds=d["seconds_per_pick"]))
+            _execute_pick(conn, _league(conn, league_id), d, pick, player_id, at, auto=True, user_id=None,
+                          next_deadline=at + timedelta(seconds=d["seconds_per_pick"]))
         made += 1
+
+
+def set_autodraft(conn: sqlite3.Connection, league_id: int, user_id: int, team_id: int, on: bool, now: datetime) -> dict:
+    """Turn a team's autodraft on or off (its owner or the commissioner). Turned on while the team is on the clock, it picks now."""
+    role = require_member(conn, league_id, user_id)
+    team = team_row(conn, league_id, team_id)
+    if role != "commissioner" and team["user_id"] != user_id:
+        raise LeagueError("you can only change your own team's autodraft", 403)
+    with transaction(conn):
+        d = _draft(conn, league_id)
+        if d["status"] == "complete":
+            raise LeagueError("the draft is over", 409)
+        if on:
+            conn.execute("INSERT OR IGNORE INTO draft_autodraft VALUES (?, ?)", (d["id"], team_id))
+        else:
+            conn.execute("DELETE FROM draft_autodraft WHERE draft_id = ? AND team_id = ?", (d["id"], team_id))
+    advance(conn, league_id, now)
+    return {"team_id": team_id, "on": on}
 
 
 # -- picking ------------------------------------------------------------------------------------------------------------------------
@@ -577,6 +613,7 @@ def view(conn: sqlite3.Connection, league_id: int, user_id: int, now: datetime) 
         "position_limits": position_limits(conn, league_id),
         "rosters": _rosters(conn, league_id),
         "my_auto_pick": _auto_preview(conn, d, mine),
+        "autodraft": autodraft_teams(conn, d["id"]),
     }
 
 

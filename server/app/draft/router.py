@@ -155,6 +155,16 @@ def get_queue(league_id: int, team_id: int, user=Depends(current_user), conn: sq
     return {"queue": _guard(service.queue_for, conn, league_id, user["id"], team_id)}
 
 
+class AutodraftBody(BaseModel):
+    on: StrictBool
+
+
+@router.put("/draft/teams/{team_id}/autodraft")
+def put_autodraft(request: Request, league_id: int, team_id: int, body: AutodraftBody, user=Depends(current_user),
+                  conn: sqlite3.Connection = Depends(get_db)):
+    return _guard(service.set_autodraft, conn, league_id, user["id"], team_id, body.on, _now(request))
+
+
 @router.put("/draft/teams/{team_id}/queue")
 def put_queue(league_id: int, team_id: int, body: QueueBody, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
     return {"queue": _guard(service.set_queue, conn, league_id, user["id"], team_id, body.player_ids)}

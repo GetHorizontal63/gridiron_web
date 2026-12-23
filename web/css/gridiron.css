@@ -237,6 +237,38 @@ body.gx{--good:var(--win);--bad:var(--loss);--warn:#c98a10}
 .gx .dr-picks{grid-area:picks;min-height:0;overflow-y:auto}
 .gx .dr-picks:empty,.gx .dr-side:empty{display:none}
 .gx .dr-picklist{display:flex;flex-direction:column;gap:6px}
+/* draft settings: the gear in the top bar opens this panel at the window's top right */
+.gx .dr-settings{position:fixed;top:58px;right:24px;z-index:60;width:440px;max-height:calc(100vh - 74px);display:flex;flex-direction:column;
+    background:var(--surface);border:1px solid var(--line);box-shadow:0 18px 48px rgba(0,0,0,.28)}
+.gx .dr-settings[hidden]{display:none}
+.gx .dr-set-h{flex:none;display:flex;align-items:center;justify-content:space-between;height:52px;padding:0 10px 0 18px;border-bottom:2px solid var(--ink)}
+:root[data-theme="dark"] .gx .dr-set-h{border-bottom-color:var(--accent)}
+.gx .dr-set-h b{font-family:var(--display);font-size:21px;font-weight:800;text-transform:uppercase;white-space:nowrap}
+.gx .dr-set-x{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;border:0;background:none;color:var(--muted);cursor:pointer}
+.gx .dr-set-x:hover{color:var(--accent)}
+.gx .dr-set-x svg{width:18px;height:18px}
+.gx .dr-set-body{overflow-y:auto;padding:0 18px 8px}
+.gx .dr-set-sec{padding:14px 0;border-bottom:1px solid var(--line)}
+.gx .dr-set-sec:last-child{border-bottom:0}
+.gx .dr-set-sh{display:flex;align-items:center;justify-content:space-between;height:28px;margin-bottom:8px}
+.gx .dr-set-sh h4{margin:0;font-size:11px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.gx .dr-set-row{display:flex;align-items:center;gap:10px;height:40px;min-width:0}
+.gx .dr-set-row > span:first-child:not(.dr-set-n){flex:1 1 auto;min-width:0;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gx .dr-set-state{width:28px;text-align:right;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
+.gx .dr-set-list .dr-set-team{border-top:1px solid var(--line);padding:0 4px}
+.gx .dr-set-list .dr-set-team:first-child{border-top:0}
+.gx .dr-set-team.me{background:rgba(var(--accent-rgb),.08)}
+.gx .dr-set-n{flex:none;width:22px;text-align:right;font-weight:800;color:var(--muted);font-variant-numeric:tabular-nums}
+.gx .dr-set-tm{flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap}
+.gx .dr-set-auto{flex:none;font-size:9.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);opacity:.45}
+.gx .dr-set-auto.on{color:var(--accent);opacity:1}
+.gx .dr-set-move{flex:none;display:flex;gap:4px}
+.gx .dr-set-facts > div{display:flex;align-items:center;justify-content:space-between;height:30px;font-size:13px}
+.gx .dr-set-facts span{color:var(--muted)}
+.gx .dr-switch{flex:none;position:relative;width:40px;height:22px;padding:0;border:0;border-radius:11px;background:var(--line);cursor:pointer;transition:background .15s}
+.gx .dr-switch span{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:left .15s}
+.gx .dr-switch.on{background:var(--accent)}
+.gx .dr-switch.on span{left:21px}
 /* a round's header in the picks column: collapses or expands that round's picks; stays at the top while its round scrolls */
 .gx .dr-rgroup{display:flex;flex-direction:column;gap:6px}
 .gx .dr-rh{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;width:100%;height:34px;padding:0 10px;border:0;background:var(--dark);color:#fff;cursor:pointer;text-align:left}

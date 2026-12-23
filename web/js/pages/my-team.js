@@ -389,7 +389,8 @@
     // trade analysis, answers, review votes, the commissioner's approve / veto), mounted here instead of a second builder
     // the draft room's own page: a bar with Back (to the team) and the league's name, then the room
     const draftHost = () => `<div class="mtd-dpbar"><a class="mtd-dpback" href="${href('roster')}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Back</a>
-        <b>Draft Room</b><span>${C.esc(S.ctx && S.ctx.league ? S.ctx.league.name : '')}</span></div>
+        <b>Draft Room</b><div class="mtd-dpright"><span>${C.esc(S.ctx && S.ctx.league ? S.ctx.league.name : '')}</span>
+        <button type="button" class="mtd-dpgear" aria-label="Draft settings" aria-expanded="false" title="Draft settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button></div></div>
         <div class="gx mtd-gx mtd-draft"><div id="mtd-ffl-draft"><div class="hp-loading">Loading the draft room...</div></div></div>`;
     async function mountDraft(el) {
         if (!window.FFL || !window.FFL_DRAFT) { el.innerHTML = empty('The draft room isn\'t available here'); return; }
@@ -398,7 +399,7 @@
                         ctx: { me: c.me, league: c.league, leagueId: c.leagueId, teamId: c.myTeam ? c.myTeam.id : null, isCommish: C.isCommish() } });
         el.innerHTML = '';
         const at = token;
-        try { const stop = await FFL_DRAFT.room(FFL.ctx, el, { onPlayer: (p, actions) => playerModal(p, {}, actions) }); if (at === token) S.draftStop = stop; else stop(); }
+        try { const stop = await FFL_DRAFT.room(FFL.ctx, el, { onPlayer: (p, actions) => playerModal(p, {}, actions), settingsButton: document.querySelector('.mtd-dpgear') }); if (at === token) S.draftStop = stop; else stop(); }
         catch (e) { el.innerHTML = empty('Couldn\'t load the draft room', e.message || String(e)); }
     }
     const tradesHost = o => `<div class="gx mtd-gx"><div id="head-tabs"></div><div id="mtd-ffl-trades" data-with="${esc(o.with || '')}" data-new="${o.new ? 1 : ''}"><div class="hp-loading">Loading trades...</div></div></div>`;

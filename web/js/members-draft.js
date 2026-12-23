@@ -33,7 +33,7 @@
         let timer = null, ticker = null;
 
         const el = {
-            clock: h('div', { class: 'dr-clockbar' }), strip: h('div', { class: 'dr-strip' }), setup: h('div', {}),
+            clock: h('div', { class: 'dr-clockbar' }), strip: h('div', { class: 'dr-strip' }), settings: h('div', { class: 'dr-settings', role: 'dialog', 'aria-label': 'Draft settings', hidden: true }),
             tabs: h('div', { class: 'dr-tabs', role: 'tablist' }), main: h('div', { class: 'dr-main' }), side: h('aside', { class: 'dr-side' }),
             picks: h('aside', { class: 'dr-picks' }),
         };
@@ -42,7 +42,7 @@
         // -- loading ---------------------------------------------------------------------------------------------------
 
         const made = (s) => s.picks.filter((p) => p.player).length;
-        const stop = () => { clearInterval(timer); clearInterval(ticker); };
+        const stop = () => { clearInterval(timer); clearInterval(ticker); document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onDown); };
         // a player's name: opens the player modal when the host page gives one
         // a whole row opens the player's details (its buttons, inputs and drag grip keep their own jobs)
         const rowOpen = (p, cls) => {
@@ -70,7 +70,7 @@
                 const next = await get(base);
                 skew = new Date(next.server_time).getTime() - Date.now();
                 const sig = (s) => [s.status, made(s), JSON.stringify(s.my_queue), JSON.stringify(s.order), s.rounds,
-                    s.on_the_clock && s.on_the_clock.pick_no, JSON.stringify(s.my_auto_pick)].join('|');
+                    s.on_the_clock && s.on_the_clock.pick_no, JSON.stringify(s.my_auto_pick), JSON.stringify(s.autodraft), s.seconds_per_pick].join('|');
                 const changed = !d || sig(next) !== sig(d);
                 d = next;
                 if (rosterTeam === null) rosterTeam = d.my_team_id || (d.order[0] && d.order[0].team_id);
@@ -296,21 +296,67 @@
 
         // -- commissioner setup ---------------------------------------------------------------------------------------------
 
+        // -- settings: the gear in the page's top bar opens this panel at the window's top right ----------------------------
+        // your autodraft, the draft order, the rounds and pick clock; the commissioner also edits the order and settings
+        // (before the draft starts) and can put any team on autodraft
+        let settingsOpen = false, form = null;   // form: rounds / seconds the commissioner has typed but not saved
+        const GEAR_BTN = opts.settingsButton || null;
+        const XICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
+        function openSettings(on) {
+            settingsOpen = on;
+            el.settings.hidden = !on;
+            if (GEAR_BTN) { GEAR_BTN.setAttribute('aria-expanded', String(on)); GEAR_BTN.classList.toggle('on', on); }
+            if (on) drawSetup();
+        }
+        if (GEAR_BTN) GEAR_BTN.onclick = () => openSettings(!settingsOpen);
+        const onKey = (e) => { if (e.key === 'Escape' && settingsOpen) openSettings(false); };
+        const onDown = (e) => { if (settingsOpen && !el.settings.contains(e.target) && !(GEAR_BTN && GEAR_BTN.contains(e.target)) && !e.target.closest('.modal, .toast, [role=dialog]:not(.dr-settings)')) openSettings(false); };
+        document.addEventListener('keydown', onKey);
+        document.addEventListener('mousedown', onDown);
+
+        const toggle = (on, label, onChange) => h('button', { type: 'button', class: 'dr-switch' + (on ? ' on' : ''), role: 'switch', 'aria-checked': String(on), 'aria-label': label,
+            onclick: (e) => run(e.currentTarget, () => onChange(!on)) }, h('span', {}));
+        const setAuto = async (tid, on) => { await put(`${base}/teams/${tid}/autodraft`, { on }); await poll(); };
+
         function drawSetup() {
-            if (!ctx.isCommish || d.status !== 'setup') { mount(el.setup); return; }
-            const order = d.order.map((o) => o.team_id);
-            const rows = d.order.map((o, i) => h('tr', {}, h('td', { class: 'num' }, i + 1), h('td', {}, FFL.teamCell(o)), h('td', { class: 'num nowrap' },
-                h('button', { class: 'btn tiny', type: 'button', disabled: i === 0, onclick: () => reorder(order, i, -1) }, '↑'), ' ',
-                h('button', { class: 'btn tiny', type: 'button', disabled: i === order.length - 1, onclick: () => reorder(order, i, 1) }, '↓'))));
-            const rounds = h('input', { type: 'number', min: 1, max: 30, value: d.rounds });
-            const secs = h('input', { type: 'number', min: 10, max: 3600, value: d.seconds_per_pick });
-            mount(el.setup, h('div', { class: 'grid cols-2 dr-setup' },
-                panel('Draft order', FFL.tableOf([{ label: '#', w: '48px' }, 'Team', { label: '', w: '96px' }], rows),
-                    [h('button', { class: 'btn small', type: 'button', onclick: (e) => run(e.target, async () => { await post(`${base}/randomize`, {}); await poll(); }) }, 'Randomize')]),
-                panel('Settings', h('div', { class: 'stack' }, h('div', { class: 'form-grid' }, h('label', { class: 'field' }, 'Rounds', rounds), h('label', { class: 'field' }, 'Seconds per pick', secs)),
+            if (!settingsOpen || !d) return;
+            const setup = d.status === 'setup', editing = ctx.isCommish && setup, live = d.status !== 'complete';
+            const order = d.order.map((o) => o.team_id), auto = new Set(d.autodraft || []);
+            const sec = (title, body, action) => h('section', { class: 'dr-set-sec' }, h('div', { class: 'dr-set-sh' }, h('h4', {}, title), action || null), body);
+            const parts = [];
+            if (d.my_team_id && live) {
+                parts.push(sec('Autodraft', h('div', { class: 'dr-set-row' }, h('span', {}, 'Pick for me automatically'),
+                    h('b', { class: 'dr-set-state' }, auto.has(d.my_team_id) ? 'On' : 'Off'), toggle(auto.has(d.my_team_id), 'Autodraft', (on) => setAuto(d.my_team_id, on)))));
+            }
+            const orderRows = d.order.map((o, i) => h('div', { class: 'dr-set-row dr-set-team' + (isMine(o.team_id) ? ' me' : '') },
+                h('span', { class: 'dr-set-n' }, i + 1), h('span', { class: 'dr-set-tm' }, FFL.teamCell(o, { owner: false })),
+                ctx.isCommish && live ? h('span', { class: 'dr-set-auto' + (auto.has(o.team_id) ? ' on' : '') }, 'Auto') : (auto.has(o.team_id) ? h('span', { class: 'dr-set-auto on' }, 'Auto') : null),
+                ctx.isCommish && live ? toggle(auto.has(o.team_id), 'Autodraft for ' + o.name, (on) => setAuto(o.team_id, on)) : null,
+                editing ? h('span', { class: 'dr-set-move' },
+                    h('button', { class: 'btn tiny', type: 'button', disabled: i === 0, 'aria-label': 'Move up', onclick: () => reorder(order, i, -1) }, '↑'),
+                    h('button', { class: 'btn tiny', type: 'button', disabled: i === order.length - 1, 'aria-label': 'Move down', onclick: () => reorder(order, i, 1) }, '↓')) : null));
+            parts.push(sec('Draft order', h('div', { class: 'dr-set-list' }, orderRows),
+                editing ? h('button', { class: 'btn small', type: 'button', onclick: (e) => run(e.target, async () => { await post(`${base}/randomize`, {}); await poll(); }) }, 'Randomize') : null));
+            if (editing) {
+                form = form || { rounds: d.rounds, secs: d.seconds_per_pick };
+                const rounds = h('input', { type: 'number', min: 1, max: 30, value: form.rounds, oninput: () => { form.rounds = rounds.value; } });
+                const secs = h('input', { type: 'number', min: 10, max: 3600, value: form.secs, oninput: () => { form.secs = secs.value; } });
+                parts.push(sec('Settings', h('div', { class: 'stack gap-sm' },
+                    h('div', { class: 'form-grid' }, h('label', { class: 'field' }, 'Rounds', rounds), h('label', { class: 'field' }, 'Seconds per pick', secs)),
                     h('div', {}, h('button', { class: 'btn', type: 'button', onclick: (e) => run(e.target, async () => {
-                        await put(`${base}/settings`, { rounds: Number(rounds.value), seconds_per_pick: Number(secs.value) }); toast('Settings saved', 'good'); await poll();
-                    }) }, 'Save settings'))))));
+                        await put(`${base}/settings`, { rounds: Number(rounds.value), seconds_per_pick: Number(secs.value) }); form = null; toast('Settings saved', 'good'); await poll();
+                    }) }, 'Save settings')))));
+            } else {
+                parts.push(sec('Settings', h('div', { class: 'dr-set-facts' },
+                    h('div', {}, h('span', {}, 'Rounds'), h('b', {}, d.rounds + ' (' + d.picks.length + ' picks)')),
+                    h('div', {}, h('span', {}, 'Pick clock'), h('b', {}, d.seconds_per_pick + ' seconds')),
+                    d.scheduled_at ? h('div', {}, h('span', {}, 'Starts'), h('b', {}, fmtTime(d.scheduled_at))) : null)));
+            }
+            const keep = el.settings.querySelector('.dr-set-body'), top = keep ? keep.scrollTop : 0;
+            mount(el.settings,
+                h('div', { class: 'dr-set-h' }, h('b', {}, 'Draft settings'), h('button', { type: 'button', class: 'dr-set-x', 'aria-label': 'Close', onclick: () => openSettings(false) }, html(XICON))),
+                h('div', { class: 'dr-set-body' }, parts));
+            el.settings.querySelector('.dr-set-body').scrollTop = top;
         }
 
         async function reorder(order, i, dir) {
@@ -593,7 +639,7 @@
         // -- start --------------------------------------------------------------------------------------------------------------
 
         // the round and the clock sit in a box at the top of the left column, above the roster (gridiron.css)
-        mount(body, h('div', { class: 'dr' }, el.strip, el.setup, h('div', { class: 'dr-layout' },
+        mount(body, h('div', { class: 'dr' }, el.strip, el.settings, h('div', { class: 'dr-layout' },
             h('div', { class: 'dr-leftcol' }, el.clock, el.side), h('div', { class: 'dr-left' }, el.tabs, el.main), el.picks)));
         await poll();
         if (d) { timer = setInterval(poll, 2000); ticker = setInterval(() => { if (d) tick(); }, 250); }
