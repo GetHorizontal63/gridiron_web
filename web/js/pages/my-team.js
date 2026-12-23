@@ -387,7 +387,10 @@
     }
     // Trades: the league's own trade page (js/members-trades.js: offers between any number of teams, drag-and-drop builder,
     // trade analysis, answers, review votes, the commissioner's approve / veto), mounted here instead of a second builder
-    const draftHost = () => `<div class="gx mtd-gx mtd-draft"><div id="mtd-ffl-draft"><div class="hp-loading">Loading the draft room...</div></div></div>`;
+    // the draft room's own page: a bar with Back (to the team) and the league's name, then the room
+    const draftHost = () => `<div class="mtd-dpbar"><a class="mtd-dpback" href="${href('roster')}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Back</a>
+        <b>Draft Room</b><span>${C.esc(S.ctx && S.ctx.league ? S.ctx.league.name : '')}</span></div>
+        <div class="gx mtd-gx mtd-draft"><div id="mtd-ffl-draft"><div class="hp-loading">Loading the draft room...</div></div></div>`;
     async function mountDraft(el) {
         if (!window.FFL || !window.FFL_DRAFT) { el.innerHTML = empty('The draft room isn\'t available here'); return; }
         const c = S.ctx;
@@ -765,8 +768,8 @@
         C.stopTimers();
         if (S.draftStop) { S.draftStop(); S.draftStop = null; }
         cur = parse();
-        // the draft room uses the whole window below the team banner; the header, tabs and banner keep the site width
-        document.body.classList.toggle('mtd-wide', cur.view === 'draft');
+        // the draft room is a page of its own: the site's header, menus, banner and footer step aside (my-team.css)
+        document.body.classList.toggle('mtd-draftpage', cur.view === 'draft');
         const mine = ++token;
         if (!C.signedIn()) { loginView(); return; }
         root.classList.add('mtd-busy');

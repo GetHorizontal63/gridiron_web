@@ -213,18 +213,69 @@ body.gx{--good:var(--win);--bad:var(--loss);--warn:#c98a10}
 /* the three columns fill the window below the clock and pick strip and each scrolls on its own, so the roster,
    position limits and picks stay on screen while the player list scrolls */
 .gx .dr-layout{display:grid;grid-template-columns:300px minmax(0,1fr) 300px;grid-template-areas:"side main picks";gap:18px;margin-top:16px;
-    height:calc(100vh - 280px);min-height:480px;align-items:stretch}   /* 280: the pinned site header, the clock and the pick strip */
+    height:calc(100vh - 200px);min-height:480px;align-items:stretch}   /* 200: the draft page's bar, the pick strip and the margins */
 .gx .dr-left{grid-area:main;min-width:0;min-height:0;display:flex;flex-direction:column}
 .gx .dr-left > .dr-tabs{flex-shrink:0}
 .gx .dr-main{flex:1 1 auto;min-height:0;overflow-y:auto}
-.gx .dr-main > .stack:has(> .dr-poolwrap){height:100%;display:flex;flex-direction:column}
-.gx .dr-main .dr-poolwrap{flex:1 1 auto;min-height:0;max-height:none}
-.gx .dr-side{grid-area:side;display:flex;flex-direction:column;gap:16px;min-height:0;overflow-y:auto}
+/* a view with its own scroll area (player list, rankings, queue, both boards): that area takes the column's height and is
+   the only thing that scrolls; the view's other parts (filters, switches, notes) keep their size. Views without one scroll the column */
+.gx .dr-main:has(> .stack > .dr-scroll){overflow:hidden}
+.gx .dr-main > .stack:has(> .dr-scroll){height:100%;display:flex;flex-direction:column}
+.gx .dr-main > .stack:has(> .dr-scroll) > *{flex-shrink:0}
+.gx .dr-main > .stack:has(> .dr-scroll) > .dr-scroll{flex:1 1 auto;min-height:0;max-height:none}
+.gx .dr-leftcol{grid-area:side;display:flex;flex-direction:column;gap:16px;min-height:0}
+.gx .dr-leftcol > .dr-clockbar{flex-shrink:0}
+.gx .dr-layout.single .dr-leftcol{display:none}
+.gx .dr-side{flex:1 1 auto;display:flex;flex-direction:column;gap:16px;min-height:0;overflow-y:auto}
+/* the clock box: round and pick on top, then who is up, the clock, the auto pick and the commissioner's buttons */
+.gx .dr-leftcol .dr-clockbar{grid-template-columns:minmax(0,1fr);gap:8px;min-height:0;padding:14px 16px;text-align:center}
+.gx .dr-leftcol .dr-cb-left{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,.15)}
+.gx .dr-leftcol .dr-cb-round{font-size:22px;white-space:nowrap}
+.gx .dr-leftcol .dr-cb-pick{margin-top:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gx .dr-leftcol .dr-cb-right{justify-content:center}
+.gx .dr-leftcol .dr-cb-right:empty{display:none}
 .gx .dr-picks{grid-area:picks;min-height:0;overflow-y:auto}
 .gx .dr-picks:empty,.gx .dr-side:empty{display:none}
 .gx .dr-picklist{display:flex;flex-direction:column;gap:6px}
-.gx .dr-pk{height:54px;padding:7px 10px;display:flex;flex-direction:column;justify-content:center;gap:3px;background:var(--surface-2);border-left:3px solid var(--pc,var(--line));min-width:0}
-.gx .dr-pk.me{background:rgba(var(--accent-rgb),.08)}
+/* a round's header in the picks column: collapses or expands that round's picks; stays at the top while its round scrolls */
+.gx .dr-rgroup{display:flex;flex-direction:column;gap:6px}
+.gx .dr-rh{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;width:100%;height:34px;padding:0 10px;border:0;background:var(--dark);color:#fff;cursor:pointer;text-align:left}
+.gx .dr-rh b{font-family:var(--display);font-size:15px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
+.gx .dr-rh span{margin-left:auto;font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:rgba(255,255,255,.7);white-space:nowrap}
+.gx .dr-rh-chev{width:14px;height:14px;flex:none;transform:rotate(-90deg);transition:transform .15s}
+.gx .dr-rgroup.open .dr-rh-chev{transform:none}
+.gx .dr-rh:hover{background:var(--accent);color:var(--on-accent)}
+.gx .dr-rh:hover span{color:inherit}
+.gx .dr-rbody{display:flex;flex-direction:column;gap:6px}
+/* picks column: the pick history's cards, smaller (headshot, NFL team shade, logo watermark) */
+.gx .dr-pk{position:relative;overflow:hidden;display:flex;align-items:center;gap:10px;height:60px;padding:0 10px;min-width:0;border:1px solid var(--line);
+    background:linear-gradient(90deg,color-mix(in srgb,var(--nc,var(--muted)) 15%,var(--surface)) 0%,color-mix(in srgb,var(--nc,var(--muted)) 4%,var(--surface)) 100%)}
+.gx .dr-pk.me{box-shadow:inset 4px 0 0 var(--accent)}
+.gx .dr-pk > :not(.dr-hc-wm){position:relative;z-index:1}
+.gx .dr-pk .dr-hc-wm img{left:72%;width:110px;height:110px}
+.gx .dr-pk .dr-pk-head{flex:0 0 40px;width:40px;height:40px}
+.gx .dr-pk-head.mtd-head-team img{left:6px;top:6px;width:28px;height:28px}
+.gx .dr-pk-txt{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:3px}
+/* pick history: the roster / free-agent pages' player cards (fantasy.css .mt-tp), shaded with the player's NFL team colour,
+   that team's logo as a watermark, his headshot; fixed height, one line each */
+.gx .dr-hcs{display:flex;flex-direction:column;gap:6px}
+.gx .dr-hc{position:relative;overflow:hidden;display:grid;grid-template-columns:64px 52px minmax(0,1fr) 260px 120px;align-items:center;gap:14px;height:72px;padding:0 16px 0 0;
+    background:linear-gradient(90deg,color-mix(in srgb,var(--nc,var(--muted)) 15%,var(--surface)) 0%,color-mix(in srgb,var(--nc,var(--muted)) 4%,var(--surface)) 100%);border:1px solid var(--line)}
+.gx .dr-hc.me{box-shadow:inset 4px 0 0 var(--accent)}
+.gx .dr-hc > :not(.dr-hc-wm){position:relative;z-index:1}
+.gx .dr-hc-wm{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.gx .dr-hc-wm img{position:absolute;left:58%;top:50%;width:170px;height:170px;object-fit:contain;transform:translate(-50%,-50%) rotate(-8deg);opacity:.1}
+.gx .dr-hc-pick{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;border-right:1px solid var(--line)}
+.gx .dr-hc-pick b{font-family:var(--display);font-size:20px;line-height:1}
+.gx .dr-hc-pick span{font-size:10px;font-weight:700;color:var(--muted);margin-top:3px}
+.gx .dr-hc .dr-hc-head{flex:none;width:52px;height:52px}
+.gx .dr-hc-head.mtd-head-team img{left:8px;top:8px;width:36px;height:36px}
+.gx .dr-hc-who{display:flex;flex-direction:column;min-width:0}
+.gx .dr-hc-who .pname{font-family:var(--display);font-weight:800;font-size:18px;line-height:1.05;text-transform:uppercase;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.gx .dr-hc-who small{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-top:3px;white-space:nowrap}
+.gx .dr-hc-team{min-width:0;overflow:hidden;white-space:nowrap}
+.gx .dr-hc-end{display:flex;align-items:center;justify-content:flex-end;gap:8px;white-space:nowrap}
+@media (max-width:1100px){ .gx .dr-hc{grid-template-columns:56px 52px minmax(0,1fr) 180px 90px} }
 .gx .dr-pk-top{display:flex;align-items:center;gap:6px;min-width:0;height:20px}
 .gx .dr-pk-top .pname{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gx .dr-pk-top .muted{flex-shrink:0}
@@ -282,7 +333,10 @@ body.gx{--good:var(--win);--bad:var(--loss);--warn:#c98a10}
 
 /* too narrow for three columns: the picks list moves under the roster, and the left column scrolls with the page */
 @media (max-width:1560px){
-    .gx .dr-layout{grid-template-columns:300px minmax(0,1fr);grid-template-areas:"side main" "picks main";height:auto;min-height:0;align-items:start}
+    .gx .dr-leftcol{display:contents}
+    .gx .dr-leftcol > .dr-clockbar{grid-area:clock}
+    .gx .dr-side{grid-area:side}
+    .gx .dr-layout{grid-template-columns:300px minmax(0,1fr);grid-template-areas:"clock main" "side main" "picks main";height:auto;min-height:0;align-items:start}
     .gx .dr-left{display:block}
     .gx .dr-main{overflow:visible}
     .gx .dr-main > .stack:has(> .dr-poolwrap){height:auto;display:flex}
@@ -291,7 +345,7 @@ body.gx{--good:var(--win);--bad:var(--loss);--warn:#c98a10}
     .gx .dr-picks{max-height:520px}
 }
 @media (max-width:1100px){
-    .gx .dr-layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"main" "side" "picks"}
+    .gx .dr-layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"clock" "main" "side" "picks"}
 }
 @media (max-width:640px){
     .gx .dr-clockbar{grid-template-columns:minmax(0,1fr) auto;padding:10px 14px;min-height:0}

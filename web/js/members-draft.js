@@ -29,7 +29,7 @@
         let boardView = FFL.store.get('ffl.draft.board') || 'round';
         let rosterTeam = null;           // team shown in the roster column (default: yours)
         const filters = { q: '', position: '' };
-        let pool = [], poolLimit = 100, poolMore = false;
+        let pool = [], poolLimit = 100, poolMore = false, poolBusy = false;
         let timer = null, ticker = null;
 
         const el = {
@@ -87,14 +87,24 @@
         }
 
         async function loadPool() {
-            const params = (extra) => new URLSearchParams({ limit: poolLimit + 1, ...(filters.q ? { q: filters.q } : {}), ...extra });
+            // the server sends at most 200 players a request, so longer lists come in pages
+            const fetchRows = async (extra) => {
+                let out = [];
+                while (out.length < poolLimit + 1) {
+                    const size = Math.min(200, poolLimit + 1 - out.length);
+                    const got = (await get(`${base}/players?${new URLSearchParams({ limit: size, offset: out.length, ...(filters.q ? { q: filters.q } : {}), ...extra })}`)).players;
+                    out = out.concat(got);
+                    if (got.length < size) break;
+                }
+                return out;
+            };
             let rows;
             if (filters.position === 'FLEX') {
                 // FLEX: the league's FLEX positions together, in overall order
-                const all = await Promise.all(String(L.flex_positions || 'RB,WR,TE').split(',').map((x) => get(`${base}/players?${params({ position: x })}`)));
-                rows = all.flatMap((r) => r.players).sort((a, b) => (a.overall_rank || 1e9) - (b.overall_rank || 1e9) || a.name.localeCompare(b.name));
+                const all = await Promise.all(String(L.flex_positions || 'RB,WR,TE').split(',').map((x) => fetchRows({ position: x })));
+                rows = all.flat().sort((a, b) => (a.overall_rank || 1e9) - (b.overall_rank || 1e9) || a.name.localeCompare(b.name));
             } else {
-                rows = (await get(`${base}/players?${params(filters.position ? { position: filters.position } : {})}`)).players;
+                rows = await fetchRows(filters.position ? { position: filters.position } : {});
             }
             poolMore = rows.length > poolLimit;
             pool = rows.slice(0, poolLimit);
@@ -194,8 +204,7 @@
             table.classList.add('dr-scroll', 'dr-poolwrap');
             mount(rk.box,
                 h('div', { class: 'dr-filters' }, seg, h('span', { class: 'dr-rk-state muted small' }, rk.custom ? 'Your order' : 'League default'), reset),
-                view.length ? table : emptyBox('Nobody at this position.'),
-                h('p', { class: 'small muted' }, 'Drag a row, type a rank, or use Top / arrows. A position view only reorders that position; everyone else keeps their place. When your clock runs out, your queue is used first, then this board.'));
+                view.length ? table : emptyBox('Nobody at this position.'));
         }
 
         // -- clock bar ------------------------------------------------------------------------------------------------------
@@ -301,8 +310,7 @@
                 panel('Settings', h('div', { class: 'stack' }, h('div', { class: 'form-grid' }, h('label', { class: 'field' }, 'Rounds', rounds), h('label', { class: 'field' }, 'Seconds per pick', secs)),
                     h('div', {}, h('button', { class: 'btn', type: 'button', onclick: (e) => run(e.target, async () => {
                         await put(`${base}/settings`, { rounds: Number(rounds.value), seconds_per_pick: Number(secs.value) }); toast('Settings saved', 'good'); await poll();
-                    }) }, 'Save settings')),
-                    h('p', { class: 'small muted' }, 'Start the draft from the bar at the top when everyone is ready.')))));
+                    }) }, 'Save settings'))))));
         }
 
         async function reorder(order, i, dir) {
@@ -325,7 +333,9 @@
             const views = { players: playersView, rankings: () => rankingsView(), queue: queueView, board: boardView === 'roster' ? rosterBoard : roundBoard, history: historyView, rules: rulesView };
             const keep = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('dr-search');
             const scrollers = [...el.main.querySelectorAll('.dr-scroll')].map((x) => [x.scrollLeft, x.scrollTop]);
-            mount(el.main, (views[tab] || playersView)());
+            // every view is a column (.stack) so its last box can reach the bottom of the window (my-team.css)
+            const view = (views[tab] || playersView)();
+            mount(el.main, view.classList.contains('stack') ? view : h('div', { class: 'stack' }, view));
             [...el.main.querySelectorAll('.dr-scroll')].forEach((x, i) => { if (scrollers[i]) { x.scrollLeft = scrollers[i][0]; x.scrollTop = scrollers[i][1]; } });
             if (keep) { const s = el.main.querySelector('.dr-search'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
         }
@@ -370,11 +380,15 @@
                 { label: '', w: '150px' }], rows);
             table.classList.add('dr-scroll', 'dr-poolwrap');
             table.querySelector('table').classList.add('dr-pool');
+            // the next 100 players load as the list nears its end
+            table.addEventListener('scroll', () => {
+                if (!poolMore || poolBusy || table.scrollTop + table.clientHeight < table.scrollHeight - 400) return;
+                poolBusy = true; poolLimit += 100;
+                loadPool().catch(FFL.fail).finally(() => { poolBusy = false; });
+            });
             return h('div', { class: 'stack gap-sm' },
                 h('div', { class: 'dr-filters' }, search, seg),
-                pool.length ? table : emptyBox('No players match.'),
-                poolMore ? h('div', { class: 'center' }, h('button', { class: 'btn small', type: 'button', onclick: (e) => run(e.target, async () => { poolLimit += 100; await loadPool(); }) }, 'Show more')) : null,
-                h('p', { class: 'small muted' }, 'Pts/Szn, Avg/G and G/Szn are career numbers since 2011 in this league\'s scoring' + (opts.onPlayer ? '; click a player for each season' : '') + '. Rk and Value compare each player with a replacement-level starter at his position, so a top QB doesn\'t automatically outrank a top RB.'));
+                pool.length ? table : emptyBox('No players match.'));
         }
 
         // -- queue -------------------------------------------------------------------------------------------------------------
@@ -382,7 +396,7 @@
         function queueView() {
             if (!d.my_team_id) return emptyBox('Only managers have a queue.');
             const ids = d.my_queue.map((q) => q.player_id);
-            if (!ids.length) return emptyBox('Your queue is empty. Add players from the Players tab; when your clock runs out, the first one still available is picked for you.');
+            if (!ids.length) return emptyBox('Your queue is empty.');
             let dragFrom = null;
             const rows = d.my_queue.map((q, i) => {
                 const tr = h('tr', { draggable: 'true', ...rowOpen(q) },
@@ -402,8 +416,9 @@
                 return tr;
             });
             const table = FFL.tableOf([{ label: '#', num: true, w: '64px' }, 'Player', { label: 'Pos', w: '58px' }, { label: 'Team', w: '78px' }, { label: '', w: '250px' }], rows);
+            table.classList.add('dr-scroll', 'dr-poolwrap');
             table.querySelector('table').classList.add('dr-queue');
-            return h('div', { class: 'stack gap-sm' }, table, h('p', { class: 'small muted' }, 'Drag to reorder. Your auto pick takes the first player here who is still available and fits your roster.'));
+            return h('div', { class: 'stack gap-sm' }, table);
         }
 
         // -- board: round view and roster view ---------------------------------------------------------------------------
@@ -465,25 +480,32 @@
                     }
                 }
             }
-            return h('div', { class: 'stack gap-sm' }, boardSwitch(), h('div', { class: 'dr-board-wrap dr-scroll' }, grid),
-                h('p', { class: 'small muted' }, 'Each team\'s players in the lineup slot they would start in right now (best players start; the rest are on the bench).'));
+            return h('div', { class: 'stack gap-sm' }, boardSwitch(), h('div', { class: 'dr-board-wrap dr-scroll' }, grid));
         }
 
         // -- pick history ---------------------------------------------------------------------------------------------------
 
+        // every pick made, newest first, as the roster and free-agent pages' player cards: his headshot, the card shaded
+        // with his NFL team's colour and that team's logo as a watermark behind it
+        const FC = window.FT && FT.core;
+        const html = (s) => { const t = document.createElement('template'); t.innerHTML = s.trim(); return t.content.firstChild; };
+        function pickCard(p) {
+            const t = teamOf(p.team_id), pl = p.player, nc = FC && pl.nfl_team ? FC.nflColor(pl.nfl_team) : '';
+            const card = h('div', rowOpen(pl, 'dr-hc' + (isMine(p.team_id) ? ' me' : '')),
+                pl.nfl_team && FC ? html(`<span class="dr-hc-wm" aria-hidden="true"><img src="${FC.nflSrc(pl.nfl_team)}" alt="" loading="lazy" onerror="this.remove()"></span>`) : null,
+                h('div', { class: 'dr-hc-pick' }, h('b', {}, pickLabel(p)), h('span', {}, '#' + p.pick_no)),
+                FC ? html(FC.headshot(pl.player_id, pl.nfl_team, 'dr-hc-head mtd-head')) : null,
+                h('div', { class: 'dr-hc-who' }, pname(pl), h('small', {}, [pl.position, pl.nfl_team || 'FA'].filter(Boolean).join(' · '))),
+                h('div', { class: 'dr-hc-team' }, t ? FFL.teamCell(t, { owner: false }) : ''),
+                h('div', { class: 'dr-hc-end' }, p.auto ? h('span', { class: 'pill warn' }, 'Auto') : null,
+                    h('span', { class: 'muted small' }, p.picked_at ? new Date(p.picked_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '')));
+            if (nc) card.style.setProperty('--nc', nc);
+            return card;
+        }
         function historyView() {
             const done = d.picks.filter((p) => p.player).reverse();
             if (!done.length) return emptyBox('No picks yet.');
-            const rows = done.map((p) => {
-                const t = teamOf(p.team_id);
-                return h('tr', rowOpen(p.player, isMine(p.team_id) ? 'mine' : ''),
-                    h('td', { class: 'num' }, pickLabel(p)), h('td', { class: 'num muted' }, p.pick_no),
-                    h('td', { class: 'hp-left' }, pname(p.player)), h('td', {}, posBadge(p.player.position)), h('td', {}, nflTag(p.player.nfl_team)),
-                    h('td', { class: 'hp-left' }, t ? FFL.teamCell(t, { owner: false }) : ''), h('td', {}, p.auto ? h('span', { class: 'pill warn' }, 'Auto') : ''),
-                    h('td', { class: 'small muted' }, p.picked_at ? new Date(p.picked_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : ''));
-            });
-            return FFL.tableOf([{ label: 'Pick', num: true, w: '64px' }, { label: '#', num: true, w: '52px' }, 'Player', { label: 'Pos', w: '58px' }, { label: 'NFL', w: '78px' },
-                { label: 'Team', w: '240px' }, { label: '', w: '70px' }, { label: 'Time', w: '86px' }], rows);
+            return h('div', { class: 'stack' }, h('div', { class: 'dr-hcs dr-scroll' }, done.map(pickCard)));
         }
 
         // -- rules -----------------------------------------------------------------------------------------------------------
@@ -491,7 +513,7 @@
         function rulesView() {
             const slotText = SLOT_ORDER.filter((s) => d.slots[s]).map((s) => d.slots[s] + ' ' + (s === 'BE' ? 'bench' : s)).join(', ');
             const lim = Object.entries(d.position_limits).map(([p, x]) => p + ' ' + x).join(', ');
-            return h('div', { class: 'grid cols-2' },
+            return h('div', { class: 'stack' }, h('div', { class: 'grid cols-2' },
                 panel('This draft', h('div', { class: 'stack gap-sm small' },
                     h('div', {}, h('b', {}, 'Format: '), 'snake – the order reverses every round'),
                     h('div', {}, h('b', {}, 'Rounds: '), d.rounds + ' (' + d.picks.length + ' picks)'),
@@ -502,7 +524,7 @@
                 panel('Auto pick', h('div', { class: 'stack gap-sm small' },
                     h('p', {}, 'When the clock runs out, the team\'s queue is used first: the first queued player who is still available and fits the roster.'),
                     h('p', {}, 'With an empty queue, the best-ranked player who fits is taken. Late in the draft it only takes positions the team still needs to fill a starting slot, so nobody finishes without a kicker.'),
-                    h('p', {}, 'The commissioner can pause the draft, pick for any team, and undo the last pick.'))));
+                    h('p', {}, 'The commissioner can pause the draft, pick for any team, and undo the last pick.')))));
         }
 
         // -- roster column ----------------------------------------------------------------------------------------------------
@@ -535,21 +557,44 @@
 
         // -- picks column: every pick made, newest first (like ESPN's) -------------------------------------------------------
 
+        // rounds the manager opened or closed by hand; otherwise the round being picked is open and earlier ones are closed
+        const pickRoundOpen = {};
+        const CHEVRON = '<svg class="dr-rh-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
         function drawPicks() {
             if (!d.order.length) { mount(el.picks); return; }
             const done = d.picks.filter((p) => p.player).reverse();
-            const list = done.length ? h('div', { class: 'dr-picklist' }, done.map((p) => {
+            const pickCard = (p) => {
                 const t = teamOf(p.team_id);
-                return h('div', rowOpen(p.player, 'dr-pk pc-' + posKey(p.player.position) + (isMine(p.team_id) ? ' me' : '')),
-                    h('div', { class: 'dr-pk-top' }, pname(p.player), posBadge(p.player.position), h('span', { class: 'muted small' }, p.player.nfl_team || '')),
-                    h('div', { class: 'dr-pk-sub' }, 'R' + p.round + ', P' + (((p.pick_no - 1) % n()) + 1) + ' · ' + (t ? t.name : '') + (p.auto ? ' · Auto' : '')));
+                // the pick history's player card, smaller: headshot, NFL team shade and logo watermark
+                const pl = p.player, nc = FC && pl.nfl_team ? FC.nflColor(pl.nfl_team) : '';
+                const card = h('div', rowOpen(pl, 'dr-pk' + (isMine(p.team_id) ? ' me' : '')),
+                    pl.nfl_team && FC ? html(`<span class="dr-hc-wm" aria-hidden="true"><img src="${FC.nflSrc(pl.nfl_team)}" alt="" loading="lazy" onerror="this.remove()"></span>`) : null,
+                    FC ? html(FC.headshot(pl.player_id, pl.nfl_team, 'dr-pk-head mtd-head')) : null,
+                    h('div', { class: 'dr-pk-txt' },
+                        h('div', { class: 'dr-pk-top' }, pname(pl), posBadge(pl.position), h('span', { class: 'muted small' }, pl.nfl_team || '')),
+                        h('div', { class: 'dr-pk-sub' }, 'R' + p.round + ', P' + (((p.pick_no - 1) % n()) + 1) + ' · ' + (t ? t.name : '') + (p.auto ? ' · Auto' : ''))));
+                if (nc) card.style.setProperty('--nc', nc);
+                return card;
+            };
+            // a header for each round that has picks, newest round first; click it to collapse or expand the round
+            const rounds = [...new Set(done.map((p) => p.round))], latest = rounds[0];
+            const list = done.length ? h('div', { class: 'dr-picklist' }, rounds.map((r) => {
+                const picks = done.filter((p) => p.round === r), open = pickRoundOpen[r] !== undefined ? pickRoundOpen[r] : r === latest;
+                return h('section', { class: 'dr-rgroup' + (open ? ' open' : '') },
+                    h('button', { type: 'button', class: 'dr-rh', 'aria-expanded': String(open), onclick: () => { pickRoundOpen[r] = !open; drawPicks(); } },
+                        html(CHEVRON), h('b', {}, 'Round ' + r), h('span', {}, picks.length + ' of ' + n() + ' picks')),
+                    open ? h('div', { class: 'dr-rbody' }, picks.map(pickCard)) : null);
             })) : h('p', { class: 'muted small' }, 'No picks yet.');
+            const body = () => el.picks.querySelector('.hp-panel-body'), keep = body() ? body().scrollTop : 0;
             mount(el.picks, panel('Picks', list));
+            body().scrollTop = keep;
         }
 
         // -- start --------------------------------------------------------------------------------------------------------------
 
-        mount(body, h('div', { class: 'dr' }, el.clock, el.strip, el.setup, h('div', { class: 'dr-layout' }, el.side, h('div', { class: 'dr-left' }, el.tabs, el.main), el.picks)));
+        // the round and the clock sit in a box at the top of the left column, above the roster (gridiron.css)
+        mount(body, h('div', { class: 'dr' }, el.strip, el.setup, h('div', { class: 'dr-layout' },
+            h('div', { class: 'dr-leftcol' }, el.clock, el.side), h('div', { class: 'dr-left' }, el.tabs, el.main), el.picks)));
         await poll();
         if (d) { timer = setInterval(poll, 2000); ticker = setInterval(() => { if (d) tick(); }, 250); }
         return stop;
