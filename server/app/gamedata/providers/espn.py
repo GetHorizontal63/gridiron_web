@@ -31,6 +31,9 @@ from ..models import (
 from .base import NotSupported, ProviderError
 
 BASE = "https://site.api.espn.com/apis/site/v2/sports/football/nfl"
+# the same API on ESPN's other host: some data centres get 403 from site.api but not from site.web.api (a Hostinger VPS
+# did); a 403 moves the provider over, and it stays on whichever host last answered
+BASES = (BASE, "https://site.web.api.espn.com/apis/site/v2/sports/football/nfl")
 
 # (box score category, ESPN stat key) -> normalized stat key (Sleeper naming)
 _STAT_MAP: dict[tuple[str, str], str] = {
@@ -323,14 +326,25 @@ class EspnProvider:
 
     def __init__(self, client: httpx.AsyncClient):
         self._client = client
+        self._base = 0                                   # index into BASES: the host that last answered
 
     async def _get(self, path: str, **params) -> dict:
-        try:
-            r = await self._client.get(f"{BASE}{path}", params={k: v for k, v in params.items() if v is not None})
-            r.raise_for_status()
-            return r.json()
-        except (httpx.HTTPError, ValueError) as e:
-            raise ProviderError(f"ESPN {path}: {e}") from e
+        params = {k: v for k, v in params.items() if v is not None}
+        order = [self._base] + [i for i in range(len(BASES)) if i != self._base]
+        last = None
+        for i in order:
+            try:
+                r = await self._client.get(f"{BASES[i]}{path}", params=params)
+                if r.status_code == 403:                 # this host refuses us: try ESPN's other one
+                    last = httpx.HTTPStatusError(f"403 from {BASES[i].split('/')[2]}", request=r.request, response=r)
+                    continue
+                r.raise_for_status()
+                data = r.json()
+            except (httpx.HTTPError, ValueError) as e:
+                raise ProviderError(f"ESPN {path}: {e}") from e
+            self._base = i
+            return data
+        raise ProviderError(f"ESPN {path}: {last}")
 
     async def season_state(self) -> SeasonState:
         d = await self._get("/scoreboard")

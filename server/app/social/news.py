@@ -8,6 +8,7 @@ import time
 import httpx
 
 FEED = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/news?limit=100"
+FEEDS = (FEED, FEED.replace("site.api.espn.com", "site.web.api.espn.com"))   # the second when a host answers 403
 TTL = 600
 _cache: dict = {"at": 0.0, "items": []}
 
@@ -30,12 +31,16 @@ async def feed(client: httpx.AsyncClient | None, clock=time.monotonic) -> list[d
         return _cache["items"]
     if client is None:
         return _cache["items"]
-    try:
-        r = await client.get(FEED)
-        r.raise_for_status()
-        _cache["items"], _cache["at"] = _items(r.json()), clock()
-    except (httpx.HTTPError, ValueError):
-        pass                                      # keep serving the last copy
+    for url in FEEDS:
+        try:
+            r = await client.get(url)
+            if r.status_code == 403:
+                continue                          # this ESPN host refuses us: the other one
+            r.raise_for_status()
+            _cache["items"], _cache["at"] = _items(r.json()), clock()
+        except (httpx.HTTPError, ValueError):
+            pass                                  # keep serving the last copy
+        break
     return _cache["items"]
 
 
