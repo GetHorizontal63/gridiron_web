@@ -12,6 +12,7 @@ from ..auth.deps import current_user
 from ..db import get_db, transaction
 from . import divisions as division_setup
 from . import franchise
+from . import season as season_setup
 from . import service
 
 router = APIRouter(prefix="/api/leagues", tags=["leagues"])
@@ -27,6 +28,12 @@ class TeamUpdate(BaseModel):
 class LogoUpload(BaseModel):
     filename: str = Field(max_length=200)
     data: str = Field(max_length=3_000_000)           # base64 (a data: URL is fine too)
+
+
+class SeasonBody(BaseModel):
+    regular_season_weeks: int
+    schedule_format: str | None = None
+    replay: bool = False             # also redraw the weeks already played (results come from the recorded scores)
 
 
 class TeamAdd(BaseModel):
@@ -74,6 +81,14 @@ def put_divisions(league_id: int, body: DivisionsBody, user=Depends(current_user
     """Commissioner, before the season starts: set the divisions and rebuild the schedule in the chosen format."""
     return _guard(division_setup.save, conn, league_id, user["id"], [d.model_dump() for d in body.divisions],
                   body.schedule_format, body.seed)
+
+
+@router.put("/{league_id}/season")
+def put_season(league_id: int, body: SeasonBody, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Commissioner: the regular season's length and schedule format, rebuilt now (played weeks too with `replay`)."""
+    with transaction(conn):
+        return _guard(season_setup.set_season, conn, league_id, user["id"], body.regular_season_weeks,
+                      body.schedule_format, body.replay)
 
 
 @router.get("")

@@ -218,6 +218,7 @@
             const teams = data.teams;
             let divs = data.divisions.filter((d) => d.team_ids.length).map((d) => ({ name: d.name, team_ids: [...d.team_ids] }));
             let fmt = data.schedule_format;
+            let weeks = data.regular_season_weeks, replay = false;
             const box = h('div', {});
             const PRESETS = [1, 2, 4, 6, 8];
 
@@ -231,7 +232,7 @@
             function sizes() { return divs.map((d) => d.team_ids.length).filter((n) => n); }
 
             function draw_() {
-                const lockedNote = data.locked ? h('div', { class: 'banner' }, 'The season has started, so the divisions are fixed. You can still rebuild the remaining weeks in another schedule format.') : null;
+                const lockedNote = data.locked ? h('div', { class: 'banner' }, 'The season has started, so the divisions are fixed.') : null;
                 const count = h('input', { type: 'number', min: 1, max: 16, value: divs.length, style: { width: '5.5rem' } });
                 const presetRow = h('div', { class: 'row' },
                     PRESETS.map((n) => h('button', { class: 'btn small' + (divs.length === n ? ' primary' : ''), type: 'button', disabled: data.locked || teams.length < n * 2,
@@ -251,7 +252,9 @@
                     } }, divs.map((d, i) => h('option', { value: i, selected: i === cur }, d.name || 'Division ' + (i + 1))));
                     return h('tr', {}, h('td', { class: 'hp-left' }, t.name, h('div', { class: 'small muted' }, t.owner_name)), h('td', {}, sel));
                 });
-                const weeks = data.regular_season_weeks;
+                const weeksIn = h('input', { type: 'number', min: 1, max: 18, value: weeks, style: { width: '6rem' },
+                    onchange: () => { weeks = Math.max(1, Math.min(18, Number(weeksIn.value) || 1)); draw_(); } });
+                const replayBox = h('input', { type: 'checkbox', checked: replay, onchange: () => { replay = replayBox.checked; } });
                 const radios = data.formats.map((f) => {
                     const problem = scheduleProblem(f.key, sizes(), weeks);
                     const rb = h('input', { type: 'radio', name: 'sched-fmt', value: f.key, checked: f.key === fmt, disabled: !!problem, onchange: () => { fmt = f.key; } });
@@ -259,16 +262,15 @@
                         h('span', {}, h('b', {}, f.name), h('div', { class: 'small muted' }, problem || f.about)));
                 });
                 const save = h('button', { class: 'btn primary', type: 'button', onclick: (e) => run(e.target, async () => {
-                    if (data.locked) {
-                        const r = await post(`/api/leagues/${id}/schedule/generate`, { seed: Math.floor(Math.random() * 1e9), format: fmt });
-                        toast(`Weeks ${r.from_week} on rebuilt: ${r.games} games`, 'good');
-                    } else {
+                    if (!data.locked) {
                         if (divs.some((d) => !d.team_ids.length)) throw new Error('Every division needs at least one team.');
-                        const r = await put(`/api/leagues/${id}/divisions`, { divisions: divs, schedule_format: fmt });
-                        toast(`Divisions saved. The schedule was rebuilt: ${r.games} games.`, 'good');
+                        await put(`/api/leagues/${id}/divisions`, { divisions: divs, schedule_format: 'auto' });   // the format is set next, with the new season length
                     }
+                    const r = await put(`/api/leagues/${id}/season`, { regular_season_weeks: weeks, schedule_format: fmt, replay });
+                    toast(`${r.regular_season_weeks}-week regular season: ${r.games} games scheduled`, 'good');
+                    if (r.playoff_problem) toast('Playoffs: ' + r.playoff_problem, 'bad');
                     await draw();
-                }) }, data.locked ? 'Rebuild remaining weeks' : 'Save divisions and rebuild the schedule');
+                }) }, data.locked ? 'Rebuild the schedule' : 'Save divisions and rebuild the schedule');
                 mount(box, h('div', { class: 'stack' }, lockedNote,
                     h('div', { class: 'grid cols-2' },
                         panel('Divisions', h('div', { class: 'stack' },
@@ -277,9 +279,10 @@
                             FFL.tableOf(['Team', { label: 'Division', w: '200px' }], rows))),
                         panel('Schedule format', h('div', { class: 'stack' },
                             h('div', { class: 'small muted' }, `${weeks} regular-season weeks, ${teams.length} teams in ${sizes().length} division${sizes().length === 1 ? '' : 's'} of ${[...new Set(sizes())].sort((a, b) => a - b).join(' or ')}.`),
+                            h('div', { class: 'row' }, h('label', { class: 'field' }, 'Regular-season weeks', weeksIn),
+                                data.locked ? h('label', { class: 'check' }, replayBox, h('span', {}, 'Redo weeks already played')) : null),
                             ...radios,
-                            h('div', { class: 'row' }, save, h('a', { class: 'btn', href: FFL.pageUrl('schedule.html') }, 'Edit the schedule by hand')),
-                            h('div', { class: 'small muted' }, 'Weeks that have started are never changed. Saving divisions also rebuilds the playoff brackets.'))))));
+                            h('div', { class: 'row' }, save, h('a', { class: 'btn', href: FFL.pageUrl('schedule.html') }, 'Edit the schedule by hand')))))));
             }
             draw_();
             return box;
