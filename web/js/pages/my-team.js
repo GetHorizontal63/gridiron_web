@@ -340,7 +340,7 @@
         const list = t.threads.map(x => `<a class="mtd-thread${x.user_id === who.user_id ? ' on' : ''}${x.unread ? ' unread' : ''}" href="${href('roster', 'messages', { with: x.user_id })}">
             ${C.teamLogo(x.team || { name: x.name }, 'mtd-logo')}<span class="mtd-thread-t"><b>${esc(x.team ? x.team.name : x.name)}</b><small>${esc(x.last ? (x.last.mine ? 'You: ' : '') + x.last.body : x.team ? x.name : 'Commissioner')}</small></span>
             ${x.unread ? `<em>${x.unread}</em>` : ''}</a>`).join('');
-        return `<div class="mtd-pm">${panel('Messages', `<div class="mtd-threads">${list}</div>`)}
+        return `<div class="mtd-dm">${panel('Messages', `<div class="mtd-threads">${list}</div>`)}
             ${panel(who.team ? who.team.name : who.name, `<div class="mtd-chat"><div class="mtd-chat-log" id="mtd-chat-log" data-thread="${who.user_id}"><p class="mtd-note">Loading...</p></div>
                 <div class="mtd-chat-box" data-composer data-to="${who.user_id}">${C.attachBtn()}<div class="mt-att" data-att hidden></div><textarea data-chat-in rows="2" maxlength="2000" placeholder="Message ${esc(who.name)}"></textarea>${btn('Send', 'chat-send', '', 'accent')}</div></div>`)}</div>`;
     }

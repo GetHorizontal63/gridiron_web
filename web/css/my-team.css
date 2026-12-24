@@ -168,7 +168,7 @@ tr.mtd-target .mtd-slot{border-style:dashed}
 .mtd-msg video.mt-media{object-fit:contain;cursor:auto}
 .mt-media-full{display:block;max-width:100%;max-height:76vh;margin:0 auto}
 /* private messages: threads on the left, the open one on the right */
-.mtd-pm{display:grid;grid-template-columns:340px minmax(0,1fr);gap:20px;align-items:start}
+.mtd-dm{display:grid;grid-template-columns:340px minmax(0,1fr);gap:20px;align-items:start}
 .mtd-threads{display:flex;flex-direction:column;height:560px;overflow-y:auto;border:1px solid var(--line)}
 .mtd-thread{display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:center;gap:10px;height:62px;flex:0 0 62px;padding:0 12px;border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none}
 .mtd-thread:hover{background:var(--surface-2)}
