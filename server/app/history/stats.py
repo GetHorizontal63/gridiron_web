@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from ..gamedata.service import AllProvidersFailed
+
 import asyncio
 import hashlib
 import json
@@ -54,7 +56,11 @@ async def backfill(conn: sqlite3.Connection, svc, first: int = FIRST_SEASON, las
         for week in range(1, weeks_in(season) + 1):
             if (season, week) in have:
                 continue
-            games = (await svc.scoreboard(season, week)).data
+            board = await svc.scoreboard(season, week)
+            if getattr(board, "source", "espn") != "espn":
+                # box scores come from ESPN and need ESPN's game ids; another provider's schedule can't be used here
+                raise AllProvidersFailed(f"ESPN scoreboard unavailable for {season} week {week} (got {getattr(board, 'source', '?')})")
+            games = board.data
             # a season that is over can still list a game that never finished (moved for snow, cancelled like Bills at
             # Bengals in 2022): that week is history all the same. Only a season still going waits for its weeks.
             if games and season > last_complete_season() and not all(g.status.completed for g in games):
@@ -129,7 +135,7 @@ def player_seasons(conn: sqlite3.Connection, league_id: int, player_id: int) -> 
                                   (league_id, player_id))]
 
 
-async def run_history(db_path, get_service, interval: float = 6 * 3600) -> None:
+async def run_history(db_path, get_service, interval: float = 6 * 3600, retry: float = 300) -> None:
     """Forever: fill in any missing past weeks, newest season first (the first run fetches 2011 on, about 15 minutes), then check again later
     (a season that just ended gets added). A failure waits for the next round."""
     from ..db import connect
@@ -139,8 +145,10 @@ async def run_history(db_path, get_service, interval: float = 6 * 3600) -> None:
             n = await backfill(conn, get_service(), progress=lambda s, w: log.info("stat history: %s week %s", s, w) if w == 1 else None)
             if n:
                 log.info("stat history: %s week(s) added", n)
-        except Exception as e:                                          # offline or ESPN hiccup: try again next round
-            log.warning("stat history paused: %s", e)
+            wait = interval
+        except Exception as e:                                          # offline or ESPN hiccup: try again in a few minutes
+            log.warning("stat history paused (retrying in %d min): %s", retry // 60, e)
+            wait = retry
         finally:
             conn.close()
-        await asyncio.sleep(interval)
+        await asyncio.sleep(wait)

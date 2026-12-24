@@ -78,23 +78,28 @@ class GameDataService:
             return result
 
     async def _from_providers(self, op: str, args: tuple) -> Result:
+        """Ask each provider in turn. A provider that just failed an operation is skipped for that operation only (a
+        broken injuries feed mustn't stop box scores), and only while another provider can answer it: when every
+        healthy one lacks the operation (Sleeper has no box scores), the resting one is asked anyway."""
         now = self._clock()
-        candidates = [p for p in self.providers if self._down_until.get(p.name, 0) <= now] or self.providers
+        able = [p for p in self.providers if getattr(p, op, None) is not None]
+        healthy = [p for p in able if self._down_until.get((p.name, op), 0) <= now]
+        resting = [p for p in able if p not in healthy]
         errors = []
-        for p in candidates:
-            fn = getattr(p, op, None)
-            if fn is None:                       # an optional operation this provider doesn't offer
-                continue
-            try:
-                data = await fn(*args)
-            except NotSupported:
-                continue
-            except ProviderError as e:
-                self._down_until[p.name] = self._clock() + BREAKER_COOLDOWN
-                errors.append(str(e))
-                continue
-            self._down_until.pop(p.name, None)
-            return Result(data=data, source=p.name, fetched_at=datetime.now(timezone.utc))
+        for group in (healthy, resting):
+            for p in group:
+                try:
+                    data = await getattr(p, op)(*args)
+                except NotSupported:
+                    continue
+                except ProviderError as e:
+                    self._down_until[(p.name, op)] = self._clock() + BREAKER_COOLDOWN
+                    errors.append(str(e))
+                    continue
+                self._down_until.pop((p.name, op), None)
+                return Result(data=data, source=p.name, fetched_at=datetime.now(timezone.utc))
+            if errors:
+                break                            # a real failure: say what it was rather than retry a resting provider
         raise AllProvidersFailed("; ".join(errors) or f"no provider supports {op}")
 
     # -- public API ---------------------------------------------------------
