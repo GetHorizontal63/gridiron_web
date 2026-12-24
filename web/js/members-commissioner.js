@@ -460,7 +460,8 @@
         }
 
         async function people() {
-            const [teams, invites] = await Promise.all([FFL.loadTeams(true), get(`/api/leagues/${id}/invites`)]);
+            const [teams, invites, lg] = await Promise.all([FFL.loadTeams(true), get(`/api/leagues/${id}/invites`), get(`/api/leagues/${id}`)]);
+            const editable = !!lg.teams_editable;
             const pending = new Map(invites.filter((i) => i.status === 'pending').map((i) => [i.team_id, i]));
             const rows = teams.map((t) => {
                 const inv = pending.get(t.id);
@@ -470,9 +471,51 @@
                         ' ', inv ? h('button', { class: 'btn small danger', type: 'button', onclick: (e) => run(e.target, async () => { await del(`/api/leagues/${id}/invites/${inv.id}`); toast('Invite revoked', 'good'); await draw(); }) }, 'Revoke') : null,
                         ' ', h('button', { class: 'btn small', type: 'button', onclick: () => rename(t) }, 'Edit'),
                         t.claimed && !t.is_yours ? [' ', h('button', { class: 'btn small', type: 'button', title: 'Make a one-time link for ' + (t.owner_name || 'this manager') + ' to choose a new password',
-                            onclick: (e) => resetLink(e.target, t) }, 'Password reset')] : null));
+                            onclick: (e) => resetLink(e.target, t) }, 'Password reset')] : null,
+                        t.claimed && !t.is_yours ? [' ', h('button', { class: 'btn small', type: 'button', onclick: () => handOver(t) }, 'Hand over')] : null,
+                        editable && !t.is_yours ? [' ', h('button', { class: 'btn small danger', type: 'button', onclick: (e) => removeTeam(e.target, t) }, 'Remove')] : null));
             });
-            return panel('Teams', FFL.tableOf(['Team', { label: 'Division', w: '160px' }, { label: 'Status', w: '110px' }, { label: '', w: '360px' }], rows));
+            const add = editable ? h('button', { class: 'btn small primary', type: 'button', onclick: () => addTeam(lg) }, 'Add team') : null;
+            return panel('Teams', FFL.tableOf(['Team', { label: 'Division', w: '160px' }, { label: 'Status', w: '110px' }, { label: '', w: '440px' }], rows), add);
+        }
+
+        /** Commissioner: the team stays (name, logo, roster, record); its manager leaves with their own history. */
+        function handOver(t) {
+            const owner = h('input', { type: 'text', maxlength: 40, placeholder: t.owner_name || '' });
+            modal({ title: 'Hand over ' + t.name, body: h('div', { class: 'stack' },
+                h('p', {}, h('b', {}, t.owner_name || 'The manager'), ' leaves the league and keeps their own history. The team keeps its name, logo, roster and record for the next manager.'),
+                h('label', { class: 'field' }, 'New manager name', owner)),
+            buttons: [{ label: 'Cancel' }, { label: 'Hand over', primary: true, onClick: async () => {
+                await post(`/api/leagues/${id}/teams/${t.id}/release`, { owner_name: owner.value.trim() || null });
+                toast(t.name + ' is open for a new manager', 'good');
+                await invite({ ...t, owner_name: owner.value.trim() || t.owner_name, claimed: false });
+            } }] });
+        }
+
+        function addTeam(lg) {
+            const name = h('input', { type: 'text', maxlength: 40, placeholder: 'Team name' });
+            const owner = h('input', { type: 'text', maxlength: 40, placeholder: 'Manager name' });
+            const divs = lg.divisions || [];
+            const div = divs.length > 1 ? h('select', {}, h('option', { value: '' }, 'Smallest division'), divs.map((d) => h('option', { value: d.id }, d.name))) : null;
+            modal({ title: 'Add a team', body: h('div', { class: 'form-grid' }, h('label', { class: 'field' }, 'Team name', name), h('label', { class: 'field' }, 'Manager name', owner),
+                div ? h('label', { class: 'field' }, 'Division', div) : null),
+            buttons: [{ label: 'Cancel' }, { label: 'Add team', primary: true, onClick: async () => {
+                const r = await post(`/api/leagues/${id}/teams`, { name: name.value.trim() || null, owner_name: owner.value.trim() || null, division_id: div && div.value ? Number(div.value) : null });
+                showLink('Invite for ' + r.name, r.owner_name, r.invite.join_path);
+                await draw();
+            } }] });
+        }
+
+        async function removeTeam(btn, t) {
+            if (!(await confirmDialog('Remove ' + t.name + ' from the league? Its games come off the schedule and the draft order closes up.', 'Remove'))) return;
+            await run(btn, async () => { await del(`/api/leagues/${id}/teams/${t.id}`); toast(t.name + ' removed', 'good'); await draw(); });
+        }
+
+        function showLink(title, who, path) {
+            const link = window.location.origin + path;
+            const box = h('input', { type: 'text', readonly: true, value: link, style: { width: '100%' } });
+            modal({ title, body: h('div', { class: 'stack' }, h('p', {}, 'Send this link to ', h('b', {}, who || 'the manager'), '. It works once and expires in two weeks.'), box),
+            buttons: [{ label: 'Copy link', primary: true, onClick: async () => { box.select(); try { await navigator.clipboard.writeText(link); toast('Copied', 'good'); } catch (e) { toast('Press Ctrl+C to copy', ''); } return false; } }, { label: 'Done' }] });
         }
 
         async function invite(t) {

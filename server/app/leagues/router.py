@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from ..auth.deps import current_user
 from ..db import get_db, transaction
 from . import divisions as division_setup
+from . import franchise
 from . import service
 
 router = APIRouter(prefix="/api/leagues", tags=["leagues"])
@@ -26,6 +27,16 @@ class TeamUpdate(BaseModel):
 class LogoUpload(BaseModel):
     filename: str = Field(max_length=200)
     data: str = Field(max_length=3_000_000)           # base64 (a data: URL is fine too)
+
+
+class TeamAdd(BaseModel):
+    name: str | None = Field(None, max_length=40)
+    owner_name: str | None = Field(None, max_length=40)
+    division_id: int | None = None
+
+
+class TeamRelease(BaseModel):
+    owner_name: str | None = Field(None, max_length=40)
 
 
 class InviteCreate(BaseModel):
@@ -78,7 +89,8 @@ def league_detail(league_id: int, user=Depends(current_user), conn: sqlite3.Conn
         "SELECT slot, count FROM roster_slots WHERE league_id = ? ORDER BY position", (league_id,))]
     divisions = [dict(r) for r in conn.execute(
         "SELECT id, name FROM divisions WHERE league_id = ? ORDER BY name", (league_id,))]
-    return {**lg, "your_role": role, "roster_slots": slots, "divisions": divisions}
+    return {**lg, "your_role": role, "roster_slots": slots, "divisions": divisions,
+            "teams_editable": franchise.teams_editable(conn, league_id)}
 
 
 @router.get("/{league_id}/players/{player_id}/seasons")
@@ -111,6 +123,30 @@ def edit_team(
     with transaction(conn):
         team = _guard(service.update_team, conn, league_id, team_id, user["id"], body.model_dump(exclude_unset=True))
     return {k: team[k] for k in ("id", "name", "abbrev", "logo", "owner_name")}
+
+
+@router.post("/{league_id}/teams", status_code=201)
+def add_team(request: Request, league_id: int, body: TeamAdd, user=Depends(current_user),
+             conn: sqlite3.Connection = Depends(get_db)):
+    """Commissioner, before the draft: add a team and get its invite link."""
+    with transaction(conn):
+        return _guard(franchise.add_team, conn, league_id, user["id"], request.app.state.settings.invite_days,
+                      body.name, body.owner_name, body.division_id)
+
+
+@router.delete("/{league_id}/teams/{team_id}")
+def remove_team(league_id: int, team_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Commissioner, before the draft: remove a team."""
+    with transaction(conn):
+        return _guard(franchise.remove_team, conn, league_id, user["id"], team_id)
+
+
+@router.post("/{league_id}/teams/{team_id}/release")
+def release_team(league_id: int, team_id: int, body: TeamRelease | None = None, user=Depends(current_user),
+                 conn: sqlite3.Connection = Depends(get_db)):
+    """Commissioner: hand a team over. The departing manager is unlinked (with their history); invite the next one."""
+    with transaction(conn):
+        return _guard(franchise.release_team, conn, league_id, user["id"], team_id, body.owner_name if body else None)
 
 
 @router.post("/{league_id}/teams/{team_id}/logo")

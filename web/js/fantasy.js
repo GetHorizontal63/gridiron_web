@@ -264,7 +264,10 @@
         saveTiebreak: tiebreak => api(L('/tiebreak'), { method: 'PUT', body: { tiebreak } }),
         saveWaiverOrder: ids => api(L('/waiver-order'), { method: 'PUT', body: { ids } }),
         invite: teamId => api(`/api/leagues/${state.ctx.leagueId}/invites`, { method: 'POST', body: { team_id: teamId, role: 'manager' } }),
-        resetLink: teamId => api(`/api/leagues/${state.ctx.leagueId}/teams/${teamId}/password-reset`, { method: 'POST', body: {} })
+        resetLink: teamId => api(`/api/leagues/${state.ctx.leagueId}/teams/${teamId}/password-reset`, { method: 'POST', body: {} }),
+        handOver: (teamId, owner_name) => api(`/api/leagues/${state.ctx.leagueId}/teams/${teamId}/release`, { method: 'POST', body: { owner_name } }),
+        addTeam: body => api(`/api/leagues/${state.ctx.leagueId}/teams`, { method: 'POST', body }),
+        removeTeam: teamId => api(`/api/leagues/${state.ctx.leagueId}/teams/${teamId}`, { method: 'DELETE' })
     };
     // Add a free agent or claim a waiver player: a sheet to pick who to drop (or nobody, when there's room)
     async function addOrClaim(pid, name, claim, done) {
@@ -742,6 +745,44 @@
             case 'save-tx': run(async () => { await actions.saveSettings(settingsBody(el.closest('form'))); state.ctx = null; }, 'Settings saved'); return true;
             case 'save-tiebreak': run(async () => { await actions.saveTiebreak(root.querySelector('[data-tiebreak]').value); state.ctx = null; }, 'Tiebreak saved'); return true;
             case 'save-worder': run(() => actions.saveWaiverOrder(state.waiverOrder), 'Waiver order saved'); return true;
+            case 'team-manage': {
+                const team = Number(el.dataset.team), t = c.byId[team] || {};
+                const pick = a => async () => { await commonAction({ dataset: { act: a, team: String(team) } }, root, reload); };
+                sheet(t.name || 'Team', `<p class="mt-p">${esc(t.owner_name || '')} · ${t.claimed ? 'Signed up' : 'No account yet'}</p>`,
+                    [...(t.claimed ? [{ label: 'Password reset', run: pick('reset-link') }, { label: 'Hand over', kind: 'primary', run: pick('team-handover') }]
+                        : [{ label: 'Invite link', kind: 'primary', run: pick('invite') }]),
+                     ...(c.league.teams_editable ? [{ label: 'Remove', kind: 'danger', run: pick('team-remove') }] : [])]);
+                return true;
+            }
+            case 'team-handover': {
+                const team = Number(el.dataset.team), t = c.byId[team] || {};
+                sheet(`Hand over ${t.name || 'team'}`, `<p class="mt-p">${esc(t.owner_name || 'The manager')} leaves the league and keeps their own history. The team keeps its name, logo, roster and record.</p>
+                    <label class="mt-field"><span>New manager name</span><input type="text" maxlength="40" data-owner placeholder="${esc(t.owner_name || '')}"></label>`,
+                [{ label: 'Cancel' }, { label: 'Hand over', kind: 'primary', run: async (s) => {
+                    const owner = s.querySelector('[data-owner]').value.trim() || null;
+                    await actions.handOver(team, owner);
+                    const r = await actions.invite(team);
+                    state.ctx = null; invalidate(); reload();
+                    linkSheet('Invite link', `${owner || t.owner_name || 'the new manager'}`, server() + r.join_path, true);
+                } }]);
+                return true;
+            }
+            case 'team-add': {
+                sheet('Add a team', `<div class="mt-form"><label class="mt-field"><span>Team name</span><input type="text" maxlength="40" data-name></label>
+                    <label class="mt-field"><span>Manager name</span><input type="text" maxlength="40" data-owner></label></div>`,
+                [{ label: 'Cancel' }, { label: 'Add team', kind: 'primary', run: async (s) => {
+                    const r = await actions.addTeam({ name: s.querySelector('[data-name]').value.trim() || null, owner_name: s.querySelector('[data-owner]').value.trim() || null });
+                    state.ctx = null; invalidate(); reload();
+                    linkSheet('Invite link', `${r.owner_name}`, server() + r.invite.join_path, true);
+                } }]);
+                return true;
+            }
+            case 'team-remove': {
+                const team = Number(el.dataset.team);
+                confirmSheet(`Remove ${teamName(team)}?`, 'Its games come off the schedule and the draft order closes up.', 'Remove',
+                    async () => { await actions.removeTeam(team); toast('Team removed'); state.ctx = null; invalidate(); reload(); }, 'danger');
+                return true;
+            }
             case 'invite': case 'reset-link': {
                 el.disabled = true;
                 try {
@@ -1752,7 +1793,8 @@
                     <button class="mt-btn primary" data-act="save-tiebreak">Save</button></div>`)
                 + section('Waiver order', `<div class="mt-list" id="mt-worder">${waiverOrderRows()}</div><div class="mt-actions"><button class="mt-btn primary" data-act="save-worder">Save order</button></div>`)
                 + section('Managers', `<div class="mt-list">${c.teams.map(t => `<div class="mt-row"><span class="mt-row-main"><b>${esc(t.name)}</b><small>${esc(t.owner_name || '')} · ${t.claimed ? 'Signed up' : 'No account yet'}</small></span>
-                    ${t.claimed ? (t.is_yours ? '' : `<button class="mt-qbtn" data-act="reset-link" data-team="${t.id}">Reset link</button>`) : `<button class="mt-qbtn primary" data-act="invite" data-team="${t.id}">Invite link</button>`}</div>`).join('')}</div>`)
+                    ${t.is_yours ? '' : `<button class="mt-qbtn${t.claimed ? '' : ' primary'}" data-act="team-manage" data-team="${t.id}">Manage</button>`}</div>`).join('')}</div>`
+                    + (c.league.teams_editable ? `<div class="mt-actions"><button class="mt-btn primary" data-act="team-add">Add team</button></div>` : ''))
                 + section('More', `<a class="mt-btn" href="${esc(server())}/pages/members/commissioner.html" target="_blank" rel="noopener">Open the full commissioner tools</a>
                     <p class="mt-p mt-muted">Scoring rules, roster slots, the schedule, playoff brackets, the draft and season rollover are edited there.</p>`);
         }
