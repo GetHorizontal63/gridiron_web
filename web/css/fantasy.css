@@ -112,12 +112,16 @@
 .mt-lu-row{height:72px;border-top:1px solid var(--line);transition:background .12s,opacity .12s}
 .mt-lu-h + .mt-lu-row{border-top:0}
 .mt-lu-row.sel{background:color-mix(in srgb,var(--accent) 16%,var(--surface))}
-.mt-lu-row.target{background:color-mix(in srgb,var(--accent) 7%,var(--surface))}
-.mt-lu-row.target .mt-slot{border-style:dashed}
-.mt-lu-row.dim{opacity:.45}
-.mt-slot{width:46px;height:32px;border-radius:16px;border:1.5px solid var(--accent)!important;color:var(--accent)!important;font-weight:800;font-size:11.5px;letter-spacing:.02em}
+/* moving a player: the spots he can go to are unmistakable (bar, tint, filled pulsing chip), the rest fade back */
+.mt-lu-row.target{background:color-mix(in srgb,var(--accent) 16%,var(--surface));box-shadow:inset 5px 0 0 var(--accent)}
+.mt-lu-row.target .mt-slot{background:var(--accent)!important;border-color:var(--accent)!important;color:var(--on-accent)!important;animation:mt-slot-pulse 1.4s ease-out infinite}
+.mt-lu-row.target .mt-lu-empty{color:var(--accent);font-style:normal;font-weight:800;text-transform:uppercase;letter-spacing:.06em;font-size:13px}
+.mt-lu-row.dim{opacity:.3}
+@keyframes mt-slot-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 60%,transparent)}100%{box-shadow:0 0 0 9px color-mix(in srgb,var(--accent) 0%,transparent)}}
+@media (prefers-reduced-motion:reduce){.mt-lu-row.target .mt-slot{animation:none}}
+.mt-slot{display:inline-flex;align-items:center;justify-content:center;flex:0 0 46px;padding:0;line-height:1;width:46px;height:32px;border-radius:16px;border:1.5px solid var(--accent)!important;color:var(--accent)!important;font-weight:800;font-size:11.5px;letter-spacing:.02em}
 .mt-slot.ro{border-color:var(--line)!important;color:var(--muted)!important;cursor:default}
-.mt-lu-row.sel .mt-slot{background:var(--accent)!important;color:var(--on-accent)!important}
+.mt-lu-row.sel .mt-slot{background:var(--ink)!important;border-color:var(--ink)!important;color:var(--surface)!important}
 .mt-lu-player{display:flex;align-items:center;gap:10px;min-width:0;height:100%;text-align:left}
 .mt-lu-player .mt-head{flex-basis:36px;width:36px;height:36px}
 .mt-lu-name{display:block;min-width:0}
@@ -219,6 +223,15 @@
 .mt-tb-lbl{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-top:6px}
 .mt-tb-col{background:var(--surface);border-radius:var(--mt-r);overflow:hidden}
 .mt-tb-col h4{font-size:13px;padding:10px 14px 6px}
+/* multi-team trades: the teams in the trade, then every player with where he goes */
+.mt-tb-teams{display:flex;flex-direction:column;gap:6px;margin:0 12px 8px}
+.mt-tb-team{display:flex;align-items:center;gap:10px;height:44px;padding:0 6px 0 10px;background:var(--surface);border-radius:var(--mt-r)}
+.mt-tb-team b{flex:1 1 auto;min-width:0;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt-tb-x{display:grid;place-items:center;width:32px;height:32px;flex:0 0 32px;font-size:20px;line-height:1;color:var(--muted);text-decoration:none}
+.mt-pick-to{cursor:default}
+.mt-pick-to > span{flex:1 1 auto;min-width:0}
+.mt-pick-to b,.mt-pick-to small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt-pick-to select{flex:0 0 96px;width:96px;height:34px;padding:0 8px;border:1px solid var(--line);border-radius:17px;background:var(--surface);color:var(--ink);font:inherit;font-size:12.5px;font-weight:700}
 .mt-field{display:flex;flex-direction:column;gap:6px;margin:0 12px 12px;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .mt-form{background:var(--surface);border-radius:var(--mt-r);margin:0 12px;padding:12px 0 2px}
 .mt-form .mt-btn{margin:0 12px 12px}

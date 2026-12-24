@@ -109,31 +109,56 @@ def rank_by_adp(conn: sqlite3.Connection, draft_id: int) -> int:
     return len(out)
 
 
+RANK_SEASONS = 2          # rank from the last two seasons...
+RANK_MIN_GAMES = 10       # ...counting only players with at least this many games in each of them
+SEASON_GAMES = 17         # points per game are scaled to a full season
+
+
+def qualified(by_season: dict[int, dict[int, tuple[float, int]]], seasons: list[int]) -> list[tuple[int, float, int]]:
+    """(player_id, points per game over `seasons` x SEASON_GAMES, games) for every player with at least RANK_MIN_GAMES
+    games in each of `seasons`; nobody else is ranked."""
+    out = []
+    for pid in set.intersection(*(set(by_season.get(s, {})) for s in seasons)):
+        played = [by_season[s][pid] for s in seasons]
+        if all(g >= RANK_MIN_GAMES for _, g in played):
+            games = sum(g for _, g in played)
+            out.append((pid, round(sum(p for p, _ in played) / games * SEASON_GAMES, 2), games))
+    return out
+
+
 def build_ranks(conn: sqlite3.Connection, draft_id: int, legacy_path: Path | None, prev_season: int,
                 league_id: int | None = None) -> int:
-    """Rank players from last season's fantasy points in league.db (there is no projection feed): overall by value over
-    replacement, and within each position by points. Players with no points last season rank after everyone at their
-    position."""
+    """Rank players from the last two seasons' fantasy points in league.db (there is no projection feed): overall by
+    value over replacement, and within each position by points. See `qualified` for who is ranked."""
     if not legacy_path or not Path(legacy_path).exists():
         return 0
+    seasons = list(range(prev_season - RANK_SEASONS + 1, prev_season + 1))
     legacy = sqlite3.connect(legacy_path)
     try:
         legacy.execute("PRAGMA query_only = ON")
-        rows = legacy.execute(
-            """SELECT rp.player_id, SUM(rp.actual_points), SUM(CASE WHEN rp.actual_points <> 0 THEN 1 ELSE 0 END)
-               FROM fantasy_rosters r JOIN fantasy_roster_players rp USING (roster_id)
-               WHERE r.season = ? AND rp.actual_points IS NOT NULL GROUP BY rp.player_id""", (prev_season,)).fetchall()
+        by_season: dict[int, dict[int, tuple[float, int]]] = {}
+        for season, pid, pts, games in legacy.execute(
+                f"""SELECT r.season, rp.player_id, SUM(rp.actual_points), SUM(CASE WHEN rp.actual_points <> 0 THEN 1 ELSE 0 END)
+                    FROM fantasy_rosters r JOIN fantasy_roster_players rp USING (roster_id)
+                    WHERE r.season IN ({",".join("?" * len(seasons))}) AND rp.actual_points IS NOT NULL
+                    GROUP BY r.season, rp.player_id""", seasons):
+            by_season.setdefault(season, {})[pid] = (pts, games)
     finally:
         legacy.close()
-    return _store_ranks(conn, draft_id, rows, league_id)
+    rows = qualified(by_season, seasons)
+    return _store_ranks(conn, draft_id, rows, league_id) if rows else 0
 
 
 def rank_from_history(conn: sqlite3.Connection, draft_id: int, league_id: int, prev_season: int) -> int:
-    """A league with no league.db of its own: rank from last season's NFL stats, scored with this league's rules (the
-    stat history, 2011 on; the caller has run history.ensure_league). 0 when that season isn't stored yet."""
-    rows = conn.execute("SELECT player_id, points, games FROM player_season_points WHERE league_id = ? AND season = ?",
-                        (league_id, prev_season)).fetchall()
-    return _store_ranks(conn, draft_id, [tuple(r) for r in rows], league_id) if rows else 0
+    """A league with no league.db of its own: rank from the last two seasons' NFL stats, scored with this league's
+    rules (the stat history, 2011 on; the caller has run history.ensure_league). 0 when they aren't stored yet."""
+    seasons = list(range(prev_season - RANK_SEASONS + 1, prev_season + 1))
+    by_season: dict[int, dict[int, tuple[float, int]]] = {}
+    for r in conn.execute(f"SELECT season, player_id, points, games FROM player_season_points WHERE league_id = ? AND season IN ({','.join('?' * len(seasons))})",
+                          (league_id, *seasons)):
+        by_season.setdefault(r["season"], {})[r["player_id"]] = (r["points"], r["games"])
+    rows = qualified(by_season, seasons)
+    return _store_ranks(conn, draft_id, rows, league_id) if rows else 0
 
 
 def _store_ranks(conn: sqlite3.Connection, draft_id: int, rows, league_id: int | None) -> int:
@@ -182,6 +207,17 @@ def create_draft(conn: sqlite3.Connection, league_id: int, user_id: int, *, roun
         conn.execute("INSERT INTO audit_log (league_id, user_id, action, detail) VALUES (?, ?, 'draft.create', ?)",
                      (league_id, user_id, json.dumps({"rounds": rounds, "seconds": seconds})))
     return {"draft_id": did, "rounds": rounds, "picks": rounds * len(order), "ranked_players": ranked}
+
+
+def rerank(conn: sqlite3.Connection, league_id: int, legacy_path: Path | None = None) -> int:
+    """Rebuild a draft's rankings with the current rules (e.g. after they change mid-draft). Managers' own rankings
+    are left alone. Returns how many players are ranked."""
+    history.ensure_league(conn, league_id)
+    with transaction(conn):
+        d, lg = _draft(conn, league_id), _league(conn, league_id)
+        conn.execute("DELETE FROM draft_ranks WHERE draft_id = ?", (d["id"],))
+        return (build_ranks(conn, d["id"], legacy_path, lg["season"] - 1, league_id)
+                or rank_from_history(conn, d["id"], league_id, lg["season"] - 1) or rank_by_adp(conn, d["id"]))
 
 
 def _validate_settings(rounds: int, seconds: int, scheduled_at: str | None) -> None:

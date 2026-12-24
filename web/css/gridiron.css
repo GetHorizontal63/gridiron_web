@@ -305,6 +305,7 @@ body.gx{--good:var(--win);--bad:var(--loss);--warn:#c98a10}
 /* pick history: the roster / free-agent pages' player cards (fantasy.css .mt-tp), shaded with the player's NFL team colour,
    that team's logo as a watermark, his headshot; fixed height, one line each */
 .gx .dr-hcs{display:flex;flex-direction:column;gap:6px}
+.gx .dr-hcs > .dr-hc{flex:0 0 72px}   /* full-height cards: the list scrolls, the cards never shrink to fit */
 .gx .dr-hc{position:relative;overflow:hidden;display:grid;grid-template-columns:64px 52px minmax(0,1fr) 260px 120px;align-items:center;gap:14px;height:72px;padding:0 16px 0 0;
     background:linear-gradient(90deg,color-mix(in srgb,var(--nc,var(--muted)) 15%,var(--surface)) 0%,color-mix(in srgb,var(--nc,var(--muted)) 4%,var(--surface)) 100%);border:1px solid var(--line)}
 .gx .dr-hc.me{box-shadow:inset 4px 0 0 var(--accent)}

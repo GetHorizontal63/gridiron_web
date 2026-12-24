@@ -36,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("file", help="schedule file (gridiron-schedule/1), e.g. the one the weekly update writes")
     i.add_argument("--league", type=int, default=None, help="league id (default: the only in-season league)")
     i.add_argument("--dry-run", action="store_true", help="show what would change, write nothing")
+    r = sub.add_parser("rerank-draft", help="rebuild a draft's player rankings with the current ranking rules")
+    r.add_argument("--league", type=int, required=True, help="league id")
     args = p.parse_args(argv)
 
     settings = Settings.from_env()
@@ -44,6 +46,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"applied {name}")
     if args.cmd == "migrate":
         print(f"platform db: {settings.db_path}")
+        return 0
+
+    if args.cmd == "rerank-draft":
+        from .draft.service import rerank
+        from .leagues.service import LeagueError
+        try:
+            n = rerank(conn, args.league, settings.legacy_db_path)
+        except LeagueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        print(f"league {args.league}: {n} players ranked")
         return 0
 
     if args.cmd == "import-schedule":

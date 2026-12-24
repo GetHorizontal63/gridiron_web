@@ -241,6 +241,7 @@
         claim: (teamId, pid, dropId) => api(L(`/teams/${teamId}/waiver-claims`), { method: 'POST', body: { add_player_id: pid, drop_player_id: dropId } }),
         cancelClaim: id => api(L(`/waiver-claims/${id}`), { method: 'DELETE' }),
         orderClaims: (teamId, ids) => api(L(`/teams/${teamId}/waiver-claims/order`), { method: 'PUT', body: { ids } }),
+        proposeItems: (items, note) => api(L('/trades'), { method: 'POST', body: { from_team_id: state.ctx.myTeam.id, items, note: note || null } }),
         propose: (to, give, get, note) => api(L('/trades'), { method: 'POST', body: { from_team_id: state.ctx.myTeam.id, to_team_id: to, give, get, note: note || null } }),
         trade: (id, verb) => api(L(`/trades/${id}/${verb}`), { method: 'POST', body: {} }),
         chat: (text, mediaId) => api(L('/chat'), { method: 'POST', body: { body: text, media_id: mediaId || null } }),
@@ -904,7 +905,7 @@
                         <span class="mt-lu-name"><span class="mt-lu-l1"><b>${esc(short(e.name))}</b>${injury(e.injury_status)}${e.locked ? ICON.lock : ''}</span>
                         <small>${esc(e.position)} · ${esc(gameLine(s))}</small></span></button>
                         ${dropOk && !e.locked ? `<button class="mt-qbtn danger" data-act="drop" data-row="${i}">Drop</button>` : ''}${scoreHtml(pts, s.proj)}`
-                    : `<span class="mt-lu-empty">Empty</span>${scoreHtml(null, null)}`}
+                    : `<span class="mt-lu-empty">${target ? 'Move here' : 'Empty'}</span>${scoreHtml(null, null)}`}
             </div>`;
         });
         return html;
@@ -1199,19 +1200,34 @@
             + section('League trades in review', g.review.length ? g.review.map(t => tradeCard(t, team.id)).join('') : empty('Nothing in review'))
             + (g.past.length ? section('History', g.past.map(t => tradeCard(t, team.id)).join('')) : '');
     }
+    const TRADE_MAX_TEAMS = 6;      // the server's limit for one trade
     async function tradeBuilder(q) {
         const c = state.ctx, mine = c.myTeam;
         if (!mine) return empty('You don\'t have a team', 'Only managers can propose trades.');
-        const withId = Number(q.get('with')) || 0;
-        const pick = `<label class="mt-field"><span>Trade with</span><select data-act="trade-with"><option value="">Pick a team</option>${c.teams.filter(t => t.id !== mine.id).map(t => `<option value="${t.id}"${t.id === withId ? ' selected' : ''}>${esc(t.name)} (${esc(t.owner_name || '')})</option>`).join('')}</select></label>`;
-        if (!withId) return panelHead('Propose a Trade', 'roster', {}, 'trades') + pick;
-        const [a, b] = await Promise.all([api(L(`/teams/${mine.id}/roster`)), api(L(`/teams/${withId}/roster`))]);
-        const get = Number(q.get('get')) || 0;
-        const list = (r, name, pre) => `<div class="mt-tb-col"><h4>${esc(r.team ? r.team.name : '')}</h4>${r.entries.slice().sort((x, y) => SLOT_ORDER.indexOf(x.slot) - SLOT_ORDER.indexOf(y.slot)).map(e => `<label class="mt-pick">
+        const others = [...new Set(String(q.get('with') || '').split(',').map(Number).filter(x => x && x !== mine.id && c.byId[x]))].slice(0, TRADE_MAX_TEAMS - 1);
+        const withHref = ids => href('players', 'trade', { with: ids.join(',') });
+        const addable = c.teams.filter(t => t.id !== mine.id && !others.includes(t.id));
+        const adder = addable.length && others.length < TRADE_MAX_TEAMS - 1 ? `<label class="mt-field"><span>${others.length ? 'Add another team' : 'Trade with'}</span><select data-act="trade-with" data-with="${others.join(',')}"><option value="">${others.length ? 'Add a team' : 'Pick a team'}</option>${addable.map(t => `<option value="${t.id}">${esc(t.name)} (${esc(t.owner_name || '')})</option>`).join('')}</select></label>` : '';
+        const chips = others.length ? `<div class="mt-tb-teams">${others.map(id => `<span class="mt-tb-team">${teamLogo(c.byId[id])}<b>${esc(c.byId[id].name)}</b><a class="mt-tb-x" href="${withHref(others.filter(x => x !== id))}" aria-label="Remove ${esc(c.byId[id].name)}">×</a></span>`).join('')}</div>` : '';
+        const head = panelHead(others.length > 1 ? `${others.length + 1}-Team Trade` : 'Propose a Trade', 'roster', {}, 'trades') + chips + adder;
+        if (!others.length) return head;
+        const parties = [mine.id, ...others];
+        const rosters = await Promise.all(parties.map(id => api(L(`/teams/${id}/roster`))));
+        const sorted = r => r.entries.slice().sort((x, y) => SLOT_ORDER.indexOf(x.slot) - SLOT_ORDER.indexOf(y.slot));
+        const foot = `<label class="mt-field"><span>Note (optional)</span><input id="mt-tnote" maxlength="300" placeholder="Make your pitch"></label>
+            <div class="mt-actions"><button class="mt-btn primary" data-act="trade-send" data-with="${parties.join(',')}">${parties.length > 2 ? `Send ${parties.length}-team offer` : 'Send offer'}</button></div>`;
+        if (parties.length === 2) {
+            const get = Number(q.get('get')) || 0;
+            const list = (r, name, pre) => `<div class="mt-tb-col"><h4>${esc(r.team ? r.team.name : '')}</h4>${sorted(r).map(e => `<label class="mt-pick">
                 <input type="checkbox" name="${name}" value="${e.player_id}"${e.player_id === pre ? ' checked' : ''}><span><b>${esc(e.name)}</b><small>${esc(e.position)} · ${esc(e.nfl_team || '')} · ${esc(e.slot)}</small></span></label>`).join('')}</div>`;
-        return panelHead('Propose a Trade', 'roster', {}, 'trades') + pick + `<div class="mt-tb"><div class="mt-tb-lbl">You give</div>${list(a, 'give', 0)}<div class="mt-tb-lbl">You get</div>${list(b, 'get', get)}</div>
-            <label class="mt-field"><span>Note (optional)</span><input id="mt-tnote" maxlength="300" placeholder="Make your pitch"></label>
-            <div class="mt-actions"><button class="mt-btn primary" data-act="trade-send" data-with="${withId}">Send offer</button></div>`;
+            return head + `<div class="mt-tb"><div class="mt-tb-lbl">You give</div>${list(rosters[0], 'give', 0)}<div class="mt-tb-lbl">You get</div>${list(rosters[1], 'get', get)}</div>` + foot;
+        }
+        // three or more teams: every player can go to any other team in the trade
+        const short = id => (c.byId[id].abbrev || c.byId[id].name);
+        const cols = parties.map((id, i) => `<div class="mt-tb-lbl">${id === mine.id ? 'You send' : `${esc(c.byId[id].name)} sends`}</div><div class="mt-tb-col">${sorted(rosters[i]).map(e => `<div class="mt-pick mt-pick-to">
+                <span><b>${esc(e.name)}</b><small>${esc(e.position)} · ${esc(e.nfl_team || '')} · ${esc(e.slot)}</small></span>
+                <select data-move data-pid="${e.player_id}" data-from="${id}" aria-label="Where ${esc(e.name)} goes"><option value="">Stays</option>${parties.filter(x => x !== id).map(x => `<option value="${x}"${x === mine.id && id !== mine.id && Number(q.get('get')) === e.player_id ? ' selected' : ''}>To ${esc(short(x))}</option>`).join('')}</select></div>`).join('') || '<div class="mt-pick mt-pick-to"><span><small>No players</small></span></div>'}</div>`).join('');
+        return head + `<div class="mt-tb">${cols}</div>` + foot;
     }
 
     // ------------------------------------------------------------------ chat
@@ -1820,11 +1836,22 @@
             case 'drop': { const LU = state.lineup; confirmDrop(LU.team.id, lineupRows(LU.roster)[Number(el.dataset.row)].e, refresh); break; }
             case 'search': go('players', '', { q: state.root.querySelector('#mt-q').value.trim(), pos: state.route.query.get('pos') || '', state: state.route.query.get('state') || '' }); break;
             case 'trade-send': {
+                const parties = String(el.dataset.with).split(',').map(Number);
+                if (parties.length > 2) {
+                    const items = [...state.root.querySelectorAll('select[data-move]')].filter(x => x.value).map(x => ({ player_id: Number(x.dataset.pid), from_team_id: Number(x.dataset.from), to_team_id: Number(x.value) }));
+                    if (!items.length) { toast('Pick at least one player to move.', true); break; }
+                    const idle = parties.filter(t => !items.some(i => i.from_team_id === t || i.to_team_id === t));
+                    if (idle.length) { toast(`${idle.map(teamName).join(', ')} ${idle.length > 1 ? 'aren\'t' : 'isn\'t'} in the trade yet.`, true); break; }
+                    el.disabled = true;
+                    try { await actions.proposeItems(items, state.root.querySelector('#mt-tnote').value.trim()); toast('Offer sent'); invalidate(); go('roster', 'trades'); }
+                    catch (err) { fail(err); el.disabled = false; }
+                    break;
+                }
                 const give = [...state.root.querySelectorAll('input[name=give]:checked')].map(x => Number(x.value));
                 const get = [...state.root.querySelectorAll('input[name=get]:checked')].map(x => Number(x.value));
                 if (!give.length && !get.length) { toast('Pick at least one player.', true); break; }
                 el.disabled = true;
-                try { await actions.propose(Number(el.dataset.with), give, get, state.root.querySelector('#mt-tnote').value.trim()); toast('Offer sent'); invalidate(); go('roster', 'trades'); }
+                try { await actions.propose(parties[1], give, get, state.root.querySelector('#mt-tnote').value.trim()); toast('Offer sent'); invalidate(); go('roster', 'trades'); }
                 catch (err) { fail(err); el.disabled = false; }
                 break;
             }
@@ -1848,7 +1875,7 @@
         const el = e.target.closest('select[data-act]');
         if (!el) return;
         if (el.dataset.act === 'league') { setLeague(el.value); go('roster', '', {}, true); refresh(); }
-        else if (el.dataset.act === 'trade-with') go('players', 'trade', { with: el.value });
+        else if (el.dataset.act === 'trade-with' && el.value) go('players', 'trade', { with: [el.dataset.with, el.value].filter(Boolean).join(','), get: state.route.query.get('get') || '' });
     }
     function onKey(e) {
         if (e.key !== 'Enter') return;

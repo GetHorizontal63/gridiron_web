@@ -175,7 +175,7 @@
                     <td>${esc(e.position)}</td><td>${nflImg(e.nfl_team)}</td><td>${s.bye ? '<span class="mtd-muted">BYE</span>' : nflImg(s.opp_team)}</td><td>${resCell(s)}</td>
                     ${metricCells(S.lineup.M, e.player_id)}<td class="num">${f1(s.avg)}</td><td class="num">${f1(s.proj)}</td>${fpCell(C.actual(s), s.proj)}
                     <td class="mtd-actcell">${dropOk && !e.locked ? btn('Drop', 'drop', `data-row="${i}"`, 'outline mtd-danger') : ''}</td></tr>`
-                : `<tr class="${cls}"><td class="gc-slot">${slotBtn}</td><td class="gc-player mtd-emptyslot">Empty</td><td>-</td><td></td><td></td><td>-</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td class="num">--</td><td></td></tr>`;
+                : `<tr class="${cls}"><td class="gc-slot">${slotBtn}</td><td class="gc-player mtd-emptyslot">${target ? 'Move here' : 'Empty'}</td><td>-</td><td></td><td></td><td>-</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td class="num">--</td><td></td></tr>`;
         });
         if (group === 'Starters') body += totalRow(sum(s => s.proj), sum(C.actual));
         const allLocked = roster.entries.length && roster.entries.every(e => e.locked);
