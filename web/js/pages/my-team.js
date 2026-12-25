@@ -528,13 +528,27 @@
                 <a class="r" href="${href('roster', '', { team: show.away.team_id === (S.ctx.myTeam || {}).id ? '' : show.away.team_id })}">${esc(own(show.away))}${logo(show.away)}</a></div>
             <div class="table-scroll"><table class="data-table gc-box" style="min-width:1050px">${cols('14%', '4%', '3.5%', '3.5%', '9.5%', '5%', '5.5%', '2.5%', '5%', '2.5%', '5.5%', '5%', '9.5%', '3.5%', '3.5%', '4%', '14%')}
             ${head}<tbody>${rows}</tbody></table></div></section>`;
-        return bar + band + perf + box + (games.length > 1 ? panel('Around the league', matchGrid(games.filter(m => m.id !== show.id))) : '');
+        // Roster: Summary (Top Performers + the mirrored box score) or Detailed (every player on both rosters as a card:
+        // portrait, slot, stat line, fantasy points; starters then bench)
+        const rv = q.get('rv') === 'detailed' ? 'detailed' : 'summary';
+        const keep = { team: q.get('team') || '' };
+        const toggle = `<div class="mtd-rtoggle"><span class="mtd-rtoggle-l">Roster</span>${seg([['summary', 'Summary', href('matchup', '', keep)], ['detailed', 'Detailed', href('matchup', '', { ...keep, rv: 'detailed' })]], rv)}</div>`;
+        const around = games.length > 1 ? panel('Around the league', matchGrid(games.filter(m => m.id !== show.id))) : '';
+        if (rv === 'summary') return bar + band + toggle + perf + box + around;
+        const card = (p, stats) => { const st = stats[p.player_id] || {}, v = pts(p, stats);
+            return `<div class="fp-row mtd-det-row ${fieldCls(p.position, st)}"><span class="fp-shot"><img src="${shot(p)}" alt="" onerror="this.src='https://a.espncdn.com/i/teamlogos/leagues/500/nfl.png';this.onerror=null"></span>
+                <span class="fp-who"><b>${esc(p.name)}</b><small>${esc(p.slot)} · ${esc(p.position || '')} · ${esc(p.nfl_team || 'FA')}</small><em class="fp-line">${esc(st.line || C.gameLine(st) || '')}</em></span>
+                <span class="fp-num ${C.vsProj(v, st.proj)}">${v == null ? '--' : one(v)}<small>${st.proj == null ? '' : `proj ${one(st.proj)}`}</small></span></div>`; };
+        const column = (t, sc, stats) => `<div class="mtd-det-col"><div class="mtd-det-h">${logo(t)}<b>${esc(t.name)}</b><span>${one(sc.total)}</span></div>
+            <div class="mtd-det-g">Starters</div>${sc.starters.map(p => card(p, stats)).join('')}
+            ${(sc.bench || []).length ? `<div class="mtd-det-g">Bench</div><div class="mtd-det-bench">${sc.bench.map(p => card(p, stats)).join('')}</div>` : ''}</div>`;
+        const det = `<section class="panel mtd-det">${column(show.home, d.hs, d.hp)}${column(show.away, d.as, d.ap)}</section>`;
+        return bar + band + toggle + det + around;
     }
     // ------------------------------------------------------------------ the season's schedule (Matchup > All games)
     // From the league server only: week summary tiles, then a card per game with each
     // side's record going in, top starter, projection and weekly rank. Win probability: each game's chance over time,
     // rebuilt from its scoring plays (the matchup timeline) and every starter's projection and kickoff.
-    const GAME_MS = 3.25 * 3600 * 1000;
     const colorCache = {};
     function logoColor(src) {
         if (!src) return Promise.resolve(null);
@@ -561,34 +575,43 @@
             img.src = src;
         }));
     }
-    // a side's expected final score and variance at time t (ms): points so far + what is left of each starter's projection
-    function sideAt(side, t) {
-        let score = 0;
-        for (const e of side.events) { if (Date.parse(e.wallclock) <= t) score = e.score; else break; }
-        let mean = score, v = 9;
-        for (const p of side.starters) {
-            const k = p.kickoff ? Date.parse(p.kickoff) : null;
-            const left = k == null ? 0 : Math.min(1, Math.max(0, 1 - (t - k) / GAME_MS));
-            mean += left * (p.proj || 0); v += left * 64;
-        }
-        return { score, mean, v };
+    // Win probability on game time: the week's windows (TNF, 1300, 1630, SNF, MNF ...) one after another, 60 game
+    // minutes each. At x, each starter has the share of his projection his game still has to play (his window's
+    // progress at x, never past where his game really is), on top of the points his side has at x.
+    function wpModel(tl) {
+        const B = tl.block || 60, games = Object.fromEntries((tl.games || []).map(g => [g.id, g]));
+        const reach = g => g.window == null ? 0 : g.window * B + (g.state === 'pre' ? 0 : g.minute);
+        const now = Math.max(0, ...(tl.games || []).filter(g => g.state !== 'pre').map(reach));
+        const side = s => {
+            const ev = (s.events || []).filter(e => e.x != null).sort((x, y) => x.x - y.x);
+            let run = 0; const steps = ev.map(e => [e.x, run = Math.round((run + (e.delta || 0)) * 100) / 100]);
+            return { steps, starters: (s.starters || []).map(p => ({ proj: p.proj || 0, g: games[p.game_id] })) };
+        };
+        const H = side(tl.sides.home), A = side(tl.sides.away);
+        const at = (S, x) => {
+            let score = 0; for (const [sx, v] of S.steps) { if (sx <= x) score = v; else break; }
+            let mean = score, v = 9;
+            for (const p of S.starters) {
+                if (!p.g || p.g.window == null) continue;                        // bye or no game: nothing left to come
+                const played = Math.min(Math.max(0, x - p.g.window * B), p.g.state === 'post' ? B : p.g.state === 'pre' ? 0 : p.g.minute);
+                const left = 1 - Math.min(B, Math.max(0, played)) / B;
+                mean += left * p.proj; v += left * 64;
+            }
+            return { mean, v };
+        };
+        const wp = x => { const h = at(H, x), a = at(A, x); return Math.round(C.phi((h.mean - a.mean) / Math.sqrt(h.v + a.v)) * 1000) / 10; };
+        return { B, now, wp, steps: [...H.steps, ...A.steps].map(s => s[0]), end: (tl.windows || []).length * B };
     }
     function wpSeries(tl, final, result) {
-        const H = tl.sides.home, A = tl.sides.away;
-        const kicks = [...H.starters, ...A.starters].map(p => p.kickoff && Date.parse(p.kickoff)).filter(Boolean);
-        if (!kicks.length) return null;
-        const start = Math.min(...kicks) - 15 * 60000, lastKick = Math.max(...kicks);
-        const end = final ? lastKick + GAME_MS : Math.min(Date.now(), lastKick + GAME_MS);
-        if (end <= start) return { start, pts: [], pre: wpAt(H, A, start) };
-        const times = new Set();
-        for (let t = start; t <= end; t += 10 * 60000) times.add(t);
-        [...H.events, ...A.events].forEach(e => { const t = Date.parse(e.wallclock); if (t >= start && t <= end) times.add(t); });
-        times.add(end);
-        const pts = [...times].sort((a, b) => a - b).map(t => [t, Math.round(wpAt(H, A, t) * 1000) / 10]);
-        if (final && result != null) pts.push([end + 60000, result * 100]);
-        return { start, end, pts, pre: wpAt(H, A, start) };
+        if (!tl || !(tl.windows || []).length) return null;
+        const M = wpModel(tl), last = final ? M.end : M.now;
+        const xs = new Set([0, last]);
+        for (let x = 0; x < last; x += 3) xs.add(x);
+        M.steps.forEach(x => { if (x <= last) xs.add(x); });
+        const pts = [...xs].sort((a, b) => a - b).map(x => [x, M.wp(x)]);
+        if (final && result != null) pts[pts.length - 1] = [M.end, result * 100];
+        return { ...M, pts };
     }
-    function wpAt(H, A, t) { const h = sideAt(H, t), a = sideAt(A, t); return C.phi((h.mean - a.mean) / Math.sqrt(h.v + a.v)); }
 
     async function scheduleView(q) {
         const c = S.ctx, lg = c.league, myId = c.myTeam && c.myTeam.id;
@@ -658,36 +681,41 @@
                 ${close ? tile(one(Math.abs(close.home.score - close.away.score)), 'Closest game', `${close.home.abbrev || close.home.name} v ${close.away.abbrev || close.away.name}`) : ''}</div>` : '';
             return top + tiles + `<div class="sc-grid">${games.map(g => { const st = state(g); return `<div class="sc-card">${head(g, st)}${teamRow(g, 'home', st.hw)}${teamRow(g, 'away', st.aw)}</div>`; }).join('')}</div>`;
         }
-        // win probability: one chart per game, home's chance (logo colours: home above 50%, away below)
+        // win probability: one chart per game, home's chance on game time (logo colours: home above 50%, away below)
         const charts = [];
         const cards = games.map((g, i) => {
             const st = state(g), tl = tlOf[g.id];
             const res = st.done ? (st.hw ? 1 : st.aw ? 0 : 0.5) : null;
             const ser = tl ? wpSeries(tl, st.done, res) : null;
-            const nowP = ser && ser.pts.length ? ser.pts[ser.pts.length - 1][1] : ser ? Math.round(ser.pre * 1000) / 10 : null;
+            const nowP = ser ? ser.pts[ser.pts.length - 1][1] : null;
             const side = (t, p, right) => `<div class="mtd-wp-side${right ? ' right' : ''}${t.team_id === myId ? ' mtd-me' : ''}">${logo(t)}<span class="mtd-wp-nm"><b>${esc(t.name)}</b><small>${esc(t.owner_name || '')} · ${recOf(t.team_id)}</small></span>
                 <span class="mtd-wp-pct">${p == null ? '-' : `${Math.round(p)}%`}</span><span class="mtd-wp-sc">${t.score == null ? '-' : one(t.score)}</span></div>`;
             const id = `mtd-wp-${i}`;
-            if (ser && ser.pts.length > 1) charts.push({ id, g, ser });
+            if (ser) charts.push({ id, g, ser, tl });
             return `<div class="sc-card mtd-wp-card">${head(g, st)}<div class="mtd-wp-teams">${side(g.home, nowP, false)}${side(g.away, nowP == null ? null : 100 - nowP, true)}</div>
-                ${ser && ser.pts.length > 1 ? `<div class="mtd-wp-chart" id="${id}"></div>` : `<div class="mtd-wp-pre">${ser ? `Kickoff ${esc(C.kickoff(new Date(ser.start + 15 * 60000).toISOString()))}` : 'No lineups yet'}</div>`}</div>`;
+                ${ser ? `<div class="mtd-wp-chart" id="${id}"></div>` : `<div class="mtd-wp-pre">${started ? 'Game data unavailable right now' : 'Upcoming'}</div>`}</div>`;
         });
         S.afterRender = host => { if (!window.echarts) return;
             const v = k => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
-            charts.forEach(async ({ id, g, ser }) => {
+            charts.forEach(async ({ id, g, ser, tl }) => {
                 const el = host.querySelector('#' + id); if (!el) return;
                 const [hc, ac] = await Promise.all([g.home, g.away].map(t => logoColor(C.logoSrc(c.byId[t.team_id] || t))));
                 const home = hc || v('--ink'), away = ac && ac !== hc ? ac : v('--muted');
-                const fmt = t => new Date(t).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-                echarts.init(el).setOption({ animation: false, grid: { left: 40, right: 12, top: 10, bottom: 24 },
-                    tooltip: { trigger: 'axis', formatter: ps => { const [t, p] = ps[ps.length - 1].value; return `${fmt(t)}<br>${esc(g.home.abbrev || g.home.name)} ${one(p)}% · ${esc(g.away.abbrev || g.away.name)} ${one(100 - p)}%`; } },
-                    xAxis: { type: 'time', min: ser.start, max: ser.pts[ser.pts.length - 1][0], axisLabel: { color: v('--muted'), fontSize: 10, hideOverlap: true, formatter: t => new Date(t).toLocaleString('en-US', { weekday: 'short', hour: 'numeric' }) },
-                             axisLine: { lineStyle: { color: v('--line') } }, splitLine: { show: false } },
+                const B = ser.B, W = tl.windows;
+                const where = x => { const w = Math.min(W.length - 1, Math.floor(x / B)), m = x - w * B, q = Math.min(4, Math.floor(m / 15) + 1);
+                    const left = Math.max(0, q * 15 - m), mm = Math.floor(left), ss = Math.round((left - mm) * 60);
+                    return `${W[w].label} · Q${q} ${mm}:${String(ss === 60 ? 0 : ss).padStart(2, '0')}`; };
+                // each window a band with its name on top; quarters along the axis
+                const bands = W.map((w, i) => [{ xAxis: i * B, name: w.label, itemStyle: { color: i % 2 ? 'rgba(127,127,127,.07)' : 'rgba(0,0,0,0)' } }, { xAxis: (i + 1) * B }]);
+                echarts.init(el).setOption({ animation: false, grid: { left: 40, right: 12, top: 22, bottom: 24 },
+                    tooltip: { trigger: 'axis', formatter: ps => { const [x, p] = ps[ps.length - 1].value; return `${esc(where(x))}<br>${esc(g.home.abbrev || g.home.name)} ${one(p)}% · ${esc(g.away.abbrev || g.away.name)} ${one(100 - p)}%`; } },
+                    xAxis: { type: 'value', min: 0, max: ser.end, interval: 15, axisLabel: { color: v('--muted'), fontSize: 9, formatter: x => x >= ser.end ? '' : `Q${Math.floor((x % B) / 15) + 1}` },
+                             axisTick: { show: false }, axisLine: { lineStyle: { color: v('--line') } }, splitLine: { show: true, interval: 0, lineStyle: { color: v('--line'), opacity: .5 } } },
                     yAxis: { type: 'value', min: 0, max: 100, interval: 25, axisLabel: { color: v('--muted'), fontSize: 10, formatter: x => `${x}%` }, splitLine: { lineStyle: { color: v('--line') } } },
-                    // home's side of 50% in its logo colour, away's below, and the chance itself as an ink line
-                    series: [{ type: 'line', data: ser.pts.map(([t, p]) => [t, Math.max(p, 50)]), showSymbol: false, silent: true, lineStyle: { width: 0 }, areaStyle: { origin: 50, color: home, opacity: 0.3 }, tooltip: { show: false } },
-                             { type: 'line', data: ser.pts.map(([t, p]) => [t, Math.min(p, 50)]), showSymbol: false, silent: true, lineStyle: { width: 0 }, areaStyle: { origin: 50, color: away, opacity: 0.3 }, tooltip: { show: false } },
-                             { type: 'line', data: ser.pts, showSymbol: false, lineStyle: { width: 2, color: v('--ink') }, itemStyle: { color: v('--ink') }, z: 3 }] });
+                    series: [{ type: 'line', data: ser.pts.map(([x, p]) => [x, Math.max(p, 50)]), showSymbol: false, silent: true, lineStyle: { width: 0 }, areaStyle: { origin: 50, color: home, opacity: 0.3 }, tooltip: { show: false },
+                               markArea: { silent: true, label: { show: true, position: 'insideTop', color: v('--muted'), fontSize: 10, fontWeight: 700, offset: [0, -18] }, data: bands } },
+                             { type: 'line', data: ser.pts.map(([x, p]) => [x, Math.min(p, 50)]), showSymbol: false, silent: true, lineStyle: { width: 0 }, areaStyle: { origin: 50, color: away, opacity: 0.3 }, tooltip: { show: false } },
+                             { type: 'line', data: ser.pts, showSymbol: ser.pts.length < 3, symbolSize: 6, lineStyle: { width: 2, color: v('--ink') }, itemStyle: { color: v('--ink') }, z: 3 }] });
             });
         };
         return top + `<div class="sc-grid mtd-wp-grid">${cards.join('')}</div>`;

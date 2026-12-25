@@ -375,3 +375,22 @@ body table tr.mtd-redzone:not(.mtd-target):not(.mtd-sel) > td:last-child, body t
 .mtd-wp-pre{height:180px;display:grid;place-items:center;color:var(--muted);font-size:13px;font-weight:600}
 .sc-card.mtd-wp-card{height:300px;padding:0;justify-content:flex-start}
 .mtd-wp-card .sc-head{padding:14px 18px 0}
+
+/* Matchup roster toggle and the Detailed view: every player on both rosters as a portrait card */
+.mtd-rtoggle{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin:18px 0 12px}
+.mtd-rtoggle-l{font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.mtd-rtoggle .mtd-seg{flex:0 0 auto;margin:0}
+.mtd-rtoggle .mtd-seg button{width:120px}
+.mtd-det{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px}
+.mtd-det-col{min-width:0}
+.mtd-det-h{display:flex;align-items:center;gap:12px;height:52px;border-bottom:2px solid var(--ink)}
+.mtd-det-h img{width:36px;height:36px;flex:0 0 36px;object-fit:contain}
+.mtd-det-h b{flex:1 1 auto;min-width:0;font-family:var(--display);font-size:24px;font-weight:800;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mtd-det-h span{flex:0 0 auto;font-family:var(--display);font-size:30px;font-weight:800;font-variant-numeric:tabular-nums}
+.mtd-det-g{height:34px;line-height:34px;font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--line)}
+.mtd-det-row .fp-num{display:flex;flex-direction:column;align-items:flex-end;line-height:1}
+.mtd-det-row .fp-num small{font-family:var(--body,inherit);font-size:10px;font-weight:700;color:var(--muted);margin-top:4px}
+.mtd-det-row .fp-num.win{color:var(--win)}.mtd-det-row .fp-num.loss{color:var(--loss)}
+.mtd-det-bench .fp-row{opacity:.72}
+.fp-row.mtd-onfield{box-shadow:inset 5px 0 0 var(--ink),inset 0 0 0 2px color-mix(in srgb,var(--ink) 60%,transparent);background:color-mix(in srgb,var(--ink) 7%,var(--surface));padding-left:10px}
+.fp-row.mtd-redzone{box-shadow:inset 5px 0 0 var(--accent),inset 0 0 0 2px var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--surface));padding-left:10px}

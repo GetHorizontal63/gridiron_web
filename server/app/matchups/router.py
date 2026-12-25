@@ -186,18 +186,13 @@ async def matchup_timeline(request: Request, league_id: int, matchup_id: int, us
         except AllProvidersFailed:
             pass                                    # no game data right now: show what's recorded
     out = _guard(plays.timeline, conn, league_id, matchup_id)
-    # for the win probability over time: each starter's projection and his NFL game's kickoff and state
+    # for the win probability over game time: the week's windows (TNF, 1300, ...), each game's progress, each starter's
+    # game and projection, and each scoring change's place on the axis (matchups/windows.py)
+    from . import windows
     try:
-        games = {}
-        for g in (await svc.scoreboard(m["season"], m["week"])).data:
-            for t in (g.home, g.away):
-                games[t.team.abbr] = {"kickoff": g.kickoff.isoformat(), "state": g.status.state}
+        games = (await svc.scoreboard(m["season"], m["week"])).data
     except AllProvidersFailed:
-        games = {}
+        games = []
     ids = [p["player_id"] for side in out["sides"].values() for p in side["starters"]]
     proj = await projections.projected_points(conn, getattr(request.app.state, "http", None), league_id, m["season"], m["week"], ids)
-    for side in out["sides"].values():
-        for p in side["starters"]:
-            g = games.get(p["nfl_team"] or "")
-            p.update(proj=proj.get(p["player_id"]), kickoff=g["kickoff"] if g else None, game_state=g["state"] if g else None)
-    return out
+    return windows.annotate(out, games, proj)
