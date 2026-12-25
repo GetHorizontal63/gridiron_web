@@ -51,6 +51,7 @@ class Game(BaseModel):
     venue: str | None = None
     broadcast: str | None = None
     possession_team_id: str | None = None
+    red_zone: bool = False             # the team with the ball is inside the opponent's 20
     source: str = "espn"
 
 

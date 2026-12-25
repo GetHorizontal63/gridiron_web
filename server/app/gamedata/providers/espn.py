@@ -167,6 +167,7 @@ def parse_game(event: dict, venue: str | None = None) -> Game:
         venue=venue or comp.get("venue", {}).get("fullName"),
         broadcast=broadcast,
         possession_team_id=(comp.get("situation") or {}).get("possession"),
+        red_zone=bool((comp.get("situation") or {}).get("isRedZone")),
     )
 
 

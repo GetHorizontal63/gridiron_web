@@ -12,6 +12,8 @@
     FT.init({ prefix: '#/', playerPage: id => `../pages/players/stats.html?id=${id}`, fixedServer: SERVER === 'same-origin' ? 'same-origin' : null, defaultServer: SERVER === 'same-origin' ? '' : SERVER });
     const root = document.getElementById('mtd-root');
     const S = C.state;
+    // on the field right now (his offense has the ball; a D/ST: the other team has it), in ink; inside the 20, in the site red
+    const fieldCls = (pos, s) => ({ onfield: 'mtd-onfield', redzone: 'mtd-redzone' })[C.fieldState(pos, s)] || '';
     const VIEWS = [['roster', 'Roster'], ['matchup', 'Matchup'], ['players', 'Players'], ['draft', 'Draft'], ['league', 'League']];
     // the desktop menu (the same as members-app.js leagueTabs on the league server's own site): Draft only around draft time
     const TAB_LABEL = { roster: 'My Team', matchup: 'Matchup', players: 'Free Agency', draft: 'Draft', league: 'League', trades: 'Trades' };
@@ -166,7 +168,7 @@
             }
             const e = r.e, s = e ? stats[e.player_id] || {} : {};
             const target = selected != null && C.canMove(rows, selected, i);
-            const cls = [i === selected ? 'mtd-sel' : '', target ? 'mtd-target' : '', selected != null && !target && i !== selected ? 'mtd-dim' : ''].filter(Boolean).join(' ');
+            const cls = [i === selected ? 'mtd-sel' : '', target ? 'mtd-target' : '', selected != null && !target && i !== selected ? 'mtd-dim' : '', e ? fieldCls(e.position, s) : ''].filter(Boolean).join(' ');
             const movable = editable && (e ? !e.locked : selected != null);
             const slotBtn = `<button type="button" class="mtd-slot${movable ? '' : ' ro'}" data-act="slot" data-row="${i}"${editable ? '' : ' disabled'} title="${movable ? 'Move this player' : e && e.locked ? 'Locked: his game has started' : ''}">${esc(r.slot)}</button>`;
             body += e ? `<tr class="${cls}">
@@ -501,11 +503,13 @@
                 <span class="fp-num">${one(x.v)}</span></div>`).join('')}</div></section>` : '';
         // Team Rosters: the game center's mirrored box score, starters only
         const cells = (p, stats, side) => {
-            const s = p ? stats[p.player_id] || {} : {}, v = p ? pts(p, stats) : null;
+            const s = p ? stats[p.player_id] || {} : {}, v = p ? pts(p, stats) : null, f = p ? fieldCls(p.position, s) : '';
             const list = [`<td class="gc-player">${p ? esc(p.name) : '-'}</td>`, `<td>${p ? esc(p.position || '') : '-'}</td>`, `<td>${p ? nflImg(p.nfl_team) : ''}</td>`,
                           `<td>${p && !s.bye ? nflImg(s.opp_team) : ''}</td>`, `<td>${p ? resCell(s) : '-'}</td>`, `<td class="num">${p ? f1(s.proj) : '-'}</td>`,
                           `<td class="num strong ${p ? C.vsProj(v, s.proj) : ''}">${p ? (v == null ? '--' : one(v)) : '-'}</td>`];
-            return side === 'home' ? list.join('') : list.reverse().join('');
+            // the highlight runs across his half of the row, its bar on the outside edge
+            const marked = f ? list.map((td, i) => td.replace(/^<td( class="([^"]*)")?/, (m0, _a, c) => `<td class="${[c, f, i === 0 ? `mtd-fedge mtd-f${side}` : ''].filter(Boolean).join(' ')}"`)) : list;
+            return side === 'home' ? marked.join('') : marked.reverse().join('');
         };
         const slotCells = (slot, won = '') => `<td class="gc-arw">${won === 'home' ? C.ICON.left || '&#9664;' : ''}</td><td class="gc-slot">${esc(slot)}</td><td class="gc-arw">${won === 'away' ? C.ICON.right || '&#9654;' : ''}</td>`;
         let rows = '', hp = 0, hf = 0, ap = 0, af = 0;
@@ -553,7 +557,7 @@
         S.plist = { players: Object.fromEntries(list.map(pl => [pl.player_id, pl])), stats };
         // the lineup's columns plus the site's season numbers; the quick action (Add, Claim, Drop, Trade) at the right end
         const rows = list.map(pl => { const s = stats[pl.player_id] || {};
-            return `<tr class="${pl.team_id && pl.team_id === myId ? 'me' : ''}"><td class="gc-player"><span class="mtd-pc">${C.headshot(pl.player_id, pl.nfl_team, 'mtd-head')}<button type="button" class="mtd-nm" data-act="pinfo" data-pid="${pl.player_id}">${esc(pl.name)}</button>${C.injury(pl.injury_status, 'mtd-inj')}</span></td>
+            return `<tr class="${[pl.team_id && pl.team_id === myId ? 'me' : '', fieldCls(pl.position, s)].filter(Boolean).join(' ')}"><td class="gc-player"><span class="mtd-pc">${C.headshot(pl.player_id, pl.nfl_team, 'mtd-head')}<button type="button" class="mtd-nm" data-act="pinfo" data-pid="${pl.player_id}">${esc(pl.name)}</button>${C.injury(pl.injury_status, 'mtd-inj')}</span></td>
             <td>${esc(pl.position || '')}</td><td>${nflImg(pl.nfl_team)}</td><td>${s.bye ? '<span class="mtd-muted">BYE</span>' : nflImg(s.opp_team)}</td><td>${resCell(s)}</td>
             ${metricCells(M, pl.player_id)}${extraCells(M, pl.player_id)}<td class="num">${f1(s.avg)}</td><td class="num">${f1(s.proj)}</td>${fpCell(C.actual(s), s.proj)}
             <td class="mtd-actcell">${C.playerAction(pl, QB, tradeHref)}</td></tr>`; }).join('');
@@ -807,7 +811,7 @@
         ${m.mine || C.isCommish() ? `<button type="button" class="mtd-x" data-act="chat-del" data-id="${m.id}">Delete</button>` : ''}</div>${C.mediaHtml(m.media)}${m.body ? `<p>${esc(m.body)}</p>` : ''}</div>`;
     const pmBubble = who => m => `<div class="mtd-msg${m.mine ? ' mine' : ''}"><div class="mtd-msg-by"><b>${esc(m.mine ? 'You' : who ? (who.team ? who.team.name : who.name) : '')}</b><small>${esc(C.when(m.at))}</small></div>
         ${C.mediaHtml(m.media)}${m.body ? `<p>${esc(m.body)}</p>` : ''}</div>`;
-    async function route() {
+    async function route(quiet = false) {
         C.stopTimers();
         if (S.draftStop) { S.draftStop(); S.draftStop = null; }
         cur = parse();
@@ -815,7 +819,7 @@
         document.body.classList.toggle('mtd-draftpage', cur.view === 'draft');
         const mine = ++token;
         if (!C.signedIn()) { loginView(); return; }
-        root.classList.add('mtd-busy');
+        if (!quiet) root.classList.add('mtd-busy');
         try {
             const c = await C.context();
             // on the league server's own site the player modal reads the server's player files (this league's scoring)
@@ -837,6 +841,8 @@
             frame(cur.view, team, st);
             root.innerHTML = html;
             signOutLink();
+            // live scores: the lineup and the matchup redraw every 15 s while a game is on
+            if (cur.view === 'matchup' || (cur.view === 'roster' && !cur.sub) || (cur.view === 'league' && cur.sub === 'scoreboard')) C.liveLoop(() => route(true));
             const tr = root.querySelector('#mtd-ffl-trades');
             if (tr) mountTrades(tr);
             const dr = root.querySelector('#mtd-ffl-draft');
@@ -852,6 +858,6 @@
         } finally { if (mine === token) root.classList.remove('mtd-busy'); }
     }
 
-    window.addEventListener('hashchange', route);
+    window.addEventListener('hashchange', () => route());
     route();
 })();

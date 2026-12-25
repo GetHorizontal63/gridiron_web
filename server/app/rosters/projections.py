@@ -18,6 +18,9 @@ from ..scoring import catalog
 from ..scoring import service as scoring_rules
 
 URL = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/{season}/segments/0/leaguedefaults/3"
+# ESPN's default league has no punter or head coach slots, so it leaves those players out entirely; the season's player
+# list carries their projections (same stat ids), so anyone the league defaults skip is asked for there
+PLAYERS_URL = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/{season}/players"
 TTL = 1800
 EXTRA_IDS = {198: (201,), 101: (102,)}        # rules whose ESPN stat is split in two (FG 50-59 + 60+, kick + punt return TD)
 _cache: dict[tuple[int, int, int], tuple[float, dict[str, float] | None]] = {}
@@ -46,13 +49,30 @@ async def _fetch(client: httpx.AsyncClient, season: int, week: int, ids: list[in
     found = set()
     for p in r.json().get("players") or []:
         pl = p.get("player") or {}
-        pid = pl.get("id")
-        line = next((s.get("stats") or {} for s in pl.get("stats") or []
-                     if s.get("statSourceId") == 1 and s.get("scoringPeriodId") == week and s.get("seasonId") == season), None)
-        _cache[(season, week, pid)] = (now, line or None)
-        found.add(pid)
+        line = _week_line(pl, season, week)
+        _cache[(season, week, pl.get("id"))] = (now, line)
+        if line:
+            found.add(pl.get("id"))
+    missing = [pid for pid in ids if pid not in found]
+    if missing:
+        r = await client.get(PLAYERS_URL.format(season=season), params={"view": "kona_player_info", "scoringPeriodId": week},
+                             headers={"X-Fantasy-Filter": json.dumps({**flt["players"], "filterIds": {"value": missing}})})
+        r.raise_for_status()
+        body = r.json()
+        for pl in body if isinstance(body, list) else body.get("players") or []:
+            pl = pl.get("player", pl)
+            line = _week_line(pl, season, week)
+            if line:
+                _cache[(season, week, pl.get("id"))] = (now, line)
+                found.add(pl.get("id"))
     for pid in set(ids) - found:
         _cache[(season, week, pid)] = (now, None)
+
+
+def _week_line(pl: dict, season: int, week: int) -> dict[str, float] | None:
+    """A player's projected stat line for one week (ESPN statSourceId 1), or None."""
+    return next((s.get("stats") or {} for s in pl.get("stats") or []
+                 if s.get("statSourceId") == 1 and s.get("scoringPeriodId") == week and s.get("seasonId") == season), None) or None
 
 
 async def projected_points(conn: sqlite3.Connection, client: httpx.AsyncClient | None, league_id: int, season: int, week: int,

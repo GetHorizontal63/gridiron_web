@@ -11,6 +11,7 @@ from ..auth.deps import current_user
 from ..db import get_db
 from ..gamedata.service import AllProvidersFailed, GameDataService
 from ..leagues import service as leagues
+from ..scoring import service as scoring_rules
 from . import playerstats, projections, scoring, service
 
 router = APIRouter(prefix="/api/leagues/{league_id}", tags=["rosters"])
@@ -109,6 +110,29 @@ async def get_any_player_stats(
     for pid, row in out["players"].items():
         row["proj"] = proj.get(int(pid))
     return out
+
+
+@router.get("/players/{player_id}/week-points")
+async def get_player_week_points(
+    league_id: int, player_id: int, week: int | None = Query(None, ge=1, le=service.LAST_WEEK),
+    user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db), svc: GameDataService = Depends(get_gamedata),
+):
+    """One player's points for a week (this week by default, live while his game is on), stat by stat: what he
+    recorded and what each stat was worth under this league's rules for that week."""
+    lg = _league(conn, league_id, user)
+    week = week or lg["current_week"]
+    if week > lg["current_week"]:
+        raise HTTPException(422, f"week {week} has not started")
+    p = conn.execute("SELECT id, position FROM players WHERE id = ?", (player_id,)).fetchone()
+    if p is None:
+        raise HTTPException(404, "player not found")
+    try:
+        stats = await svc.week_stats(lg["season"], week)
+    except AllProvidersFailed as e:
+        raise HTTPException(503, f"game data unavailable: {e}")
+    points, lines = scoring.score_entry(player_id, p["position"], stats, scoring_rules.rules_at(conn, league_id, week))
+    return {"player_id": player_id, "week": week, "points": round(points, 2), "final": stats.complete,
+            "lines": [{**ln, "group": ln["category"].split(".", 1)[0], "label": ln["category"].split(".", 1)[-1]} for ln in lines]}
 
 
 @router.put("/teams/{team_id}/lineup")

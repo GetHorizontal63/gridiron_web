@@ -75,7 +75,10 @@ def _now() -> str:
 
 def _game_line(g) -> dict:
     return {"id": g.id, "state": g.status.state, "detail": g.status.detail, "completed": g.status.completed,
-            "home": g.home.team.abbr, "away": g.away.team.abbr, "home_score": g.home.score, "away_score": g.away.score}
+            "home": g.home.team.abbr, "away": g.away.team.abbr, "home_score": g.home.score, "away_score": g.away.score,
+            "possession": (g.home.team.abbr if str(g.possession_team_id) == g.home.team.id else g.away.team.abbr
+                           if str(g.possession_team_id) == g.away.team.id else None) if g.status.state == "in" else None,
+            "red_zone": bool(g.red_zone) and g.status.state == "in"}
 
 
 async def tick(db_path: Path | str, svc: GameDataService, hub: Broadcaster) -> int:

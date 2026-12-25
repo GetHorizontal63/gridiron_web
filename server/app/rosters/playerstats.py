@@ -101,7 +101,11 @@ def _opponents(games) -> dict[str, dict]:
         for me, other, home in ((g.home, g.away, True), (g.away, g.home, False)):
             out[me.team.abbr] = {"opp": other.team.abbr, "home": home, "kickoff": g.kickoff.isoformat(),
                                  "state": g.status.state, "detail": g.status.detail,
-                                 "score": me.score, "opp_score": other.score}
+                                 "score": me.score, "opp_score": other.score,
+                                 # who has the ball right now: "us", "them" or None (no live drive)
+                                 "ball": None if g.status.state != "in" or not g.possession_team_id else
+                                         "us" if str(g.possession_team_id) == me.team.id else "them",
+                                 "red_zone": bool(g.red_zone) and g.status.state == "in"}
     return out
 
 
@@ -161,6 +165,8 @@ async def stats_for(conn: sqlite3.Connection, svc: GameDataService, league_id: i
             "kickoff": m["kickoff"] if m else None,
             "game_state": m["state"] if m else None,
             "game_detail": m["detail"] if m else None,
+            "possession": m["ball"] if m else None,
+            "red_zone": bool(m and m["ball"] and m["red_zone"]),
             "week_pts": this[0] if this and m and m["state"] != "pre" else None,
             "last_week": last_w,
             "last_pts": past[last_w][0] if last_w else None,

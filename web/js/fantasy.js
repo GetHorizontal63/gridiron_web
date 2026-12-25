@@ -111,6 +111,13 @@
         return out;
     }
     const actual = s => (s && s.week_pts != null && s.game_state && s.game_state !== 'pre') ? s.week_pts : null;
+    // is he on the field right now? 'onfield' (his offense has the ball; for a D/ST, the other team has it), 'redzone'
+    // (the same, with the ball inside the 20), or '' (no live drive, or he's off the field)
+    const fieldState = (pos, s) => {
+        if (!s || s.game_state !== 'in' || !s.possession || pos === 'HC') return '';
+        const on = pos === 'D/ST' ? s.possession === 'them' : s.possession === 'us';
+        return on ? (s.red_zone ? 'redzone' : 'onfield') : '';
+    };
     const phi = z => {            // standard normal CDF (Abramowitz-Stegun 7.1.26)
         const t = 1 / (1 + 0.3275911 * Math.abs(z) / Math.SQRT2);
         const e = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-z * z / 2);
@@ -897,7 +904,7 @@
             if (group !== lastGroup) { html += `<div class="mt-lu-group">${group}</div>`; lastGroup = group; }
             const e = r.e, s = e ? stats[e.player_id] || {} : {};
             const target = selected != null && canMove(rows, selected, i);
-            const cls = ['mt-lu-row', i === selected ? 'sel' : '', target ? 'target' : '', selected != null && !target && i !== selected ? 'dim' : ''].filter(Boolean).join(' ');
+            const cls = ['mt-lu-row', i === selected ? 'sel' : '', target ? 'target' : '', selected != null && !target && i !== selected ? 'dim' : '', e ? fieldState(e.position, s) : ''].filter(Boolean).join(' ');
             const pts = actual(s);
             html += `<div class="${cls}${e ? ' mt-tp' : ''}" data-row="${i}"${e ? shade(e.nfl_team) : ''}>${e ? wm(e.nfl_team) : ''}
                 <button class="mt-slot${editable && (e ? !e.locked : selected != null) ? '' : ' ro'}" data-act="slot" data-row="${i}" ${editable ? '' : 'disabled'}>${esc(r.slot)}</button>
@@ -1018,6 +1025,18 @@
                     markLine: { silent: true, symbol: 'none', lineStyle: { color: v('--muted'), type: 'dashed' }, label: { show: false }, data: [{ yAxis: 0 }] } }] });
         return { pts, z };
     }
+    // this week's score stat by stat: what he recorded and what each was worth under the league's rules (live mid-game)
+    async function breakdownHtml(p, s) {
+        if (!p.player_id || !s.game_state || s.game_state === 'pre' || !state.ctx) return '';
+        const b = await api(L(`/players/${p.player_id}/week-points`)).catch(() => null);
+        if (!b) return s.line ? statLines('This week', s.line) : '';
+        const qty = (l) => l.label.endsWith('Yards') || Number.isInteger(l.qty) ? String(Math.round(l.qty)) : one(l.qty);
+        const rows = b.lines.length ? b.lines.map(l => `<tr><td>${esc(l.label)}</td><td class="n">${esc(qty(l))}</td><td class="n ${l.points < 0 ? 'loss' : ''}"><b>${l.points > 0 ? '+' : ''}${one(l.points)}</b></td></tr>`).join('')
+            : `<tr><td colspan="3" class="mt-bd-none">No scoring plays yet</td></tr>`;
+        return `<h4 class="mt-pcard-h">Score breakdown <span>${s.game_state === 'post' ? 'final' : esc(s.game_detail || 'live')}</span></h4>
+            <div class="mt-glog-wrap"><table class="mt-glog mt-bd"><thead><tr><th>Stat</th><th class="n">Qty</th><th class="n">Pts</th></tr></thead><tbody>${rows}</tbody>
+            <tfoot><tr><td>Total</td><td></td><td class="n"><b>${one(b.points)}</b></td></tr></tfoot></table></div>`;
+    }
     async function playerCard(p, s, wide = false) {
         s = s || {};
         const PSm = window.PS;
@@ -1034,7 +1053,8 @@
             ${s.draft ? '' : `<h4 class="mt-pcard-h">This week</h4>
             <div class="mt-pts">${tile('Score', pts == null ? '--' : one(pts), '', vsProj(pts, s.proj))}${tile('Projected', s.proj == null ? '-' : one(s.proj))}
                 ${tile('Average', s.avg == null ? '-' : one(s.avg), s.games ? `${s.games} games` : '')}${tile('Season', s.season_pts == null ? '-' : one(s.season_pts), 'fantasy pts')}</div>
-            ${s.line ? statLines('This week', s.line) : s.last_line ? statLines(`Week ${s.last_week} · ${one(s.last_pts)} pts`, s.last_line) : ''}`}`;
+            ${await breakdownHtml(p, s)}
+            ${s.line ? '' : s.last_line ? statLines(`Week ${s.last_week} · ${one(s.last_pts)} pts`, s.last_line) : ''}`}`;
         // the site's metrics: FP+, boom / bust, position rank, VORP, and the week-by-week charts
         const M = await seasonMetrics().catch(() => null);
         const m = M && p.player_id ? M.get(p.player_id) : null;
@@ -1201,33 +1221,87 @@
             + (g.past.length ? section('History', g.past.map(t => tradeCard(t, team.id)).join('')) : '');
     }
     const TRADE_MAX_TEAMS = 6;      // the server's limit for one trade
+    // the trade builder, 2 to 6 teams in one layout: a strip of the teams in the deal (tap one to see its roster),
+    // that roster as player rows (tap a player to send him; with 3+ teams a sheet asks where), then what every team
+    // gets and gives. The moves live in state.tb, so switching rosters or adding a team keeps them.
     async function tradeBuilder(q) {
         const c = state.ctx, mine = c.myTeam;
         if (!mine) return empty('You don\'t have a team', 'Only managers can propose trades.');
         const others = [...new Set(String(q.get('with') || '').split(',').map(Number).filter(x => x && x !== mine.id && c.byId[x]))].slice(0, TRADE_MAX_TEAMS - 1);
-        const withHref = ids => href('players', 'trade', { with: ids.join(',') });
-        const addable = c.teams.filter(t => t.id !== mine.id && !others.includes(t.id));
-        const adder = addable.length && others.length < TRADE_MAX_TEAMS - 1 ? `<label class="mt-field"><span>${others.length ? 'Add another team' : 'Trade with'}</span><select data-act="trade-with" data-with="${others.join(',')}"><option value="">${others.length ? 'Add a team' : 'Pick a team'}</option>${addable.map(t => `<option value="${t.id}">${esc(t.name)} (${esc(t.owner_name || '')})</option>`).join('')}</select></label>` : '';
-        const chips = others.length ? `<div class="mt-tb-teams">${others.map(id => `<span class="mt-tb-team">${teamLogo(c.byId[id])}<b>${esc(c.byId[id].name)}</b><a class="mt-tb-x" href="${withHref(others.filter(x => x !== id))}" aria-label="Remove ${esc(c.byId[id].name)}">×</a></span>`).join('')}</div>` : '';
-        const head = panelHead(others.length > 1 ? `${others.length + 1}-Team Trade` : 'Propose a Trade', 'roster', {}, 'trades') + chips + adder;
-        if (!others.length) return head;
         const parties = [mine.id, ...others];
-        const rosters = await Promise.all(parties.map(id => api(L(`/teams/${id}/roster`))));
-        const sorted = r => r.entries.slice().sort((x, y) => SLOT_ORDER.indexOf(x.slot) - SLOT_ORDER.indexOf(y.slot));
-        const foot = `<label class="mt-field"><span>Note (optional)</span><input id="mt-tnote" maxlength="300" placeholder="Make your pitch"></label>
-            <div class="mt-actions"><button class="mt-btn primary" data-act="trade-send" data-with="${parties.join(',')}">${parties.length > 2 ? `Send ${parties.length}-team offer` : 'Send offer'}</button></div>`;
-        if (parties.length === 2) {
-            const get = Number(q.get('get')) || 0;
-            const list = (r, name, pre) => `<div class="mt-tb-col"><h4>${esc(r.team ? r.team.name : '')}</h4>${sorted(r).map(e => `<label class="mt-pick">
-                <input type="checkbox" name="${name}" value="${e.player_id}"${e.player_id === pre ? ' checked' : ''}><span><b>${esc(e.name)}</b><small>${esc(e.position)} · ${esc(e.nfl_team || '')} · ${esc(e.slot)}</small></span></label>`).join('')}</div>`;
-            return head + `<div class="mt-tb"><div class="mt-tb-lbl">You give</div>${list(rosters[0], 'give', 0)}<div class="mt-tb-lbl">You get</div>${list(rosters[1], 'get', get)}</div>` + foot;
+        const prev = state.tb && state.tb.me === mine.id ? state.tb : null;
+        const tb = state.tb = { me: mine.id, parties, moves: new Map(), view: prev && parties.includes(prev.view) ? prev.view : (others[others.length - 1] || mine.id), rosters: {}, players: {} };
+        if (prev) for (const [pid, m] of prev.moves) if (parties.includes(m.from) && parties.includes(m.to)) tb.moves.set(pid, m);
+        const rosters = await Promise.all(parties.map(id => api(L(`/teams/${id}/roster`)).catch(() => ({ entries: [] }))));
+        parties.forEach((id, i) => {
+            tb.rosters[id] = rosters[i].entries.slice().sort((x, y) => SLOT_ORDER.indexOf(x.slot) - SLOT_ORDER.indexOf(y.slot));
+            tb.rosters[id].forEach(e => { tb.players[e.player_id] = { ...e, team_id: id }; });
+        });
+        // "Propose trade" from a player: he comes to me, once
+        const get = Number(q.get('get')) || 0;
+        if (get && tb.players[get] && tb.players[get].team_id !== mine.id && !(prev && prev.got === get)) {
+            tb.moves.set(get, { from: tb.players[get].team_id, to: mine.id }); tb.view = tb.players[get].team_id;
         }
-        // three or more teams: every player can go to any other team in the trade
-        const short = id => (c.byId[id].abbrev || c.byId[id].name);
-        const cols = parties.map((id, i) => `<div class="mt-tb-lbl">${id === mine.id ? 'You send' : `${esc(c.byId[id].name)} sends`}</div><div class="mt-tb-col">${sorted(rosters[i]).map(e => `<div class="mt-pick mt-pick-to">
-                <span><b>${esc(e.name)}</b><small>${esc(e.position)} · ${esc(e.nfl_team || '')} · ${esc(e.slot)}</small></span>
-                <select data-move data-pid="${e.player_id}" data-from="${id}" aria-label="Where ${esc(e.name)} goes"><option value="">Stays</option>${parties.filter(x => x !== id).map(x => `<option value="${x}"${x === mine.id && id !== mine.id && Number(q.get('get')) === e.player_id ? ' selected' : ''}>To ${esc(short(x))}</option>`).join('')}</select></div>`).join('') || '<div class="mt-pick mt-pick-to"><span><small>No players</small></span></div>'}</div>`).join('');
-        return head + `<div class="mt-tb">${cols}</div>` + foot;
+        tb.got = get || (prev && prev.got) || 0;
+        tb.note = prev ? prev.note || '' : '';
+        const title = others.length > 1 ? `${parties.length}-Team Trade` : 'Propose a Trade';
+        return panelHead(title, 'roster', {}, 'trades') + `<div id="mt-tb">${tbBody()}</div>`;
+    }
+    const tbAbbr = id => { const t = state.ctx.byId[id]; return t ? (t.abbrev || t.name) : ''; };
+    function tbBody() {
+        const tb = state.tb, c = state.ctx, me = tb.me, view = tb.view;
+        const sends = id => [...tb.moves.values()].filter(m => m.from === id).length;
+        const canAdd = tb.parties.length < TRADE_MAX_TEAMS && c.teams.some(t => !tb.parties.includes(t.id));
+        const strip = `<div class="mt-tb-strip">${tb.parties.map(id => `<div class="mt-tb-tile${id === view ? ' on' : ''}">
+                <button class="mt-tb-tbtn" data-act="tb-view" data-team="${id}">${teamLogo(c.byId[id])}<b>${esc(id === me ? 'You' : tbAbbr(id))}</b><small>${sends(id) ? `Sends ${sends(id)}` : 'Sends 0'}</small></button>
+                ${id === me ? '' : `<button class="mt-tb-x" data-act="tb-remove" data-team="${id}" aria-label="Take ${esc(teamName(id))} out">${ICON.close || '×'}</button>`}</div>`).join('')}
+            ${canAdd ? `<button class="mt-tb-tile add" data-act="tb-add"><span class="mt-tb-plus">+</span><b>Add team</b><small>${tb.parties.length}/${TRADE_MAX_TEAMS}</small></button>` : ''}</div>`;
+        if (tb.parties.length < 2) return strip + empty('Pick a team to trade with', '');
+        const roster = tb.rosters[view] || [];
+        const rows = roster.length ? `<div class="mt-list">${roster.map(e => { const m = tb.moves.get(e.player_id);
+                return `<button class="mt-tp mt-tb-row${m ? ' moved' : ''}" data-act="tb-pick" data-pid="${e.player_id}"${shade(e.nfl_team)}>${wm(e.nfl_team)}${headshot(e.player_id, e.nfl_team)}
+                <span class="mt-lu-name"><span class="mt-lu-l1"><b>${esc(short(e.name))}</b>${injury(e.injury_status)}</span><small>${esc(e.position)} · ${esc(e.nfl_team || 'FA')} · ${esc(e.slot)}</small></span>
+                <span class="mt-tb-dest">${m ? `To ${esc(m.to === me ? 'You' : tbAbbr(m.to))}` : 'Send'}</span></button>`; }).join('')}</div>`
+            : empty('No players', '');
+        const who = id => id === me ? 'You' : teamName(id);
+        const summary = `<div class="mt-list mt-tb-sum">${tb.parties.map(id => {
+                const gets = [...tb.moves].filter(([, m]) => m.to === id).map(([pid]) => tb.players[pid]);
+                const gives = [...tb.moves].filter(([, m]) => m.from === id).map(([pid]) => tb.players[pid]);
+                const names = (list, sign) => list.length ? list.map(p => `<span class="mt-tb-pl ${sign}">${esc(short(p.name))} <em>${esc(p.position)}</em></span>`).join('') : '<span class="mt-tb-pl none">Nothing</span>';
+                return `<div class="mt-tb-party${gets.length || gives.length ? '' : ' idle'}"><div class="mt-tb-ph">${teamLogo(c.byId[id])}<b>${esc(who(id))}</b>${gets.length || gives.length ? '' : '<small>Not in the deal yet</small>'}</div>
+                    <div class="mt-tb-ln"><span class="mt-tb-k">Gets</span>${names(gets, 'in')}</div><div class="mt-tb-ln"><span class="mt-tb-k">Gives</span>${names(gives, 'out')}</div></div>`; }).join('')}</div>`;
+        const ready = tb.moves.size && tb.parties.every(id => [...tb.moves.values()].some(m => m.from === id || m.to === id));
+        return strip + section(view === me ? 'Your roster' : `${teamName(view)} roster`, rows) + section('The deal', summary)
+            + `<div class="mt-tb-foot"><label class="mt-field"><span>Note (optional)</span><input id="mt-tnote" maxlength="300" placeholder="Make your pitch" value="${esc(tb.note || '')}"></label>
+            <button class="mt-btn primary mt-tb-send" data-act="trade-send"${ready ? '' : ' disabled'}>${tb.parties.length > 2 ? `Send ${tb.parties.length}-team offer` : 'Send offer'}</button></div>`;
+    }
+    function tbRedraw() {
+        const box = state.root && state.root.querySelector('#mt-tb'); if (!box) return;
+        const n = box.querySelector('#mt-tnote'); if (n) state.tb.note = n.value;
+        box.innerHTML = tbBody();
+    }
+    function tbPick(pid) {
+        const tb = state.tb, p = tb.players[pid]; if (!p) return;
+        const cur = tb.moves.get(pid), dests = tb.parties.filter(id => id !== p.team_id);
+        if (dests.length === 1) { if (cur) tb.moves.delete(pid); else tb.moves.set(pid, { from: p.team_id, to: dests[0] }); tbRedraw(); return; }
+        const opts = dests.map(id => `<button class="mt-tb-opt${cur && cur.to === id ? ' on' : ''}" data-to="${id}">${teamLogo(state.ctx.byId[id])}<b>${esc(id === tb.me ? 'You' : teamName(id))}</b></button>`).join('')
+            + (cur ? `<button class="mt-tb-opt keep" data-to="0"><b>Keep him on ${esc(p.team_id === tb.me ? 'your team' : tbAbbr(p.team_id))}</b></button>` : '');
+        sheet(`Send ${p.name} to`, `<div class="mt-tb-opts">${opts}</div>`, [{ label: 'Cancel' }], (back, close) => {
+            back.querySelectorAll('.mt-tb-opt').forEach(b => b.addEventListener('click', () => {
+                const to = Number(b.dataset.to);
+                if (to) tb.moves.set(pid, { from: p.team_id, to }); else tb.moves.delete(pid);
+                close(); tbRedraw();
+            }));
+        });
+    }
+    function tbAdd() {
+        const tb = state.tb, c = state.ctx, addable = c.teams.filter(t => !tb.parties.includes(t.id));
+        sheet('Add a team to the trade', `<div class="mt-tb-opts">${addable.map(t => `<button class="mt-tb-opt" data-team="${t.id}">${teamLogo(t)}<b>${esc(t.name)}</b><small>${esc(t.owner_name || '')}</small></button>`).join('')}</div>`, [{ label: 'Cancel' }], (back, close) => {
+            back.querySelectorAll('.mt-tb-opt').forEach(b => b.addEventListener('click', () => {
+                const id = Number(b.dataset.team); tb.view = id; tbRedraw(); close();
+                go('players', 'trade', { with: [...tb.parties.slice(1), id].join(',') });
+            }));
+        });
     }
 
     // ------------------------------------------------------------------ chat
@@ -1265,11 +1339,13 @@
             <div class="mt-wp"><span>${pct}%</span><i class="mt-wp-bar"><em style="width:${pct}%"></em></i><b>Win chance</b><i class="mt-wp-bar r"><em style="width:${100 - pct}%"></em></i><span>${100 - pct}%</span></div>`;
         if (!d.scored) return pills + head + `<div class="mt-notice">This week hasn't started yet. Lineups show here once it does.</div>`;
         if (!d.hs || !d.as) return pills + head + `<div class="mt-notice">${esc(data.live_error || 'Scores aren\'t available right now.')}</div>`;
+        state.mu = { players: {}, stats: {} };
         const cell = (p, stats, right) => {
             if (!p) return `<div class="mt-mu-p${right ? ' right' : ''}"><span class="mt-mu-pn"><small>Empty</small></span><span class="mt-score"><b>--</b><small></small></span></div>`;
-            const s = stats[p.player_id] || {}, started = s.game_state ? s.game_state !== 'pre' : true;
-            return `<div class="mt-mu-p${right ? ' right' : ''}"><span class="mt-mu-pn"><b>${esc(short(p.name))}</b><small>${nflLogo(p.nfl_team)}${esc(gameLine(s))}</small></span>
-                ${scoreHtml(started ? p.points : null, s.proj)}</div>`;
+            const s = stats[p.player_id] || {}, started = s.game_state ? s.game_state !== 'pre' : true, f = fieldState(p.position, s);
+            state.mu.players[p.player_id] = p; state.mu.stats[p.player_id] = s;
+            return `<button class="mt-mu-p${right ? ' right' : ''}${f ? ' ' + f : ''}" data-act="mu-player" data-pid="${p.player_id}"><span class="mt-mu-pn"><b>${esc(short(p.name))}</b><small>${nflLogo(p.nfl_team)}${esc(gameLine(s))}</small></span>
+                ${scoreHtml(started ? p.points : null, s.proj)}</button>`;
         };
         return pills + head + `<div class="mt-mu-rows">${d.rows.map(([slot, l, r]) => `<div class="mt-mu-row">${cell(l, d.hp, false)}<span class="mt-mu-slot">${esc(slot)}</span>${cell(r, d.ap, true)}</div>`).join('')}</div>`;
     }
@@ -1301,7 +1377,7 @@
         const rows = list.length ? `<div class="mt-list">${list.map(pl => { const s = stats[pl.player_id] || {}, m = M ? M.get(pl.player_id) : null;
                 const facts = m ? [`FP+ ${m.fpp == null ? '-' : Math.round(m.fpp)}`, `Boom ${pct0(m.boom)}`, m.rank ? `${m.pos}${m.rank}` : '', `${one(m.avg)} avg`].filter(Boolean).join(' · ')
                     : [s.avg != null ? `${one(s.avg)} avg` : '', playerWhere(pl)].filter(Boolean).join(' · ');
-                return `<div class="mt-tp mt-plrow"${shade(pl.nfl_team)}>${wm(pl.nfl_team)}${playerIcon(pl, tradeHref)}<button class="mt-lu-player" data-act="pinfo" data-pid="${pl.player_id}">${headshot(pl.player_id, pl.nfl_team)}
+                return `<div class="mt-tp mt-plrow ${fieldState(pl.position, s)}"${shade(pl.nfl_team)}>${wm(pl.nfl_team)}${playerIcon(pl, tradeHref)}<button class="mt-lu-player" data-act="pinfo" data-pid="${pl.player_id}">${headshot(pl.player_id, pl.nfl_team)}
                 <span class="mt-lu-name"><span class="mt-lu-l1"><b>${esc(short(pl.name))}</b>${injury(pl.injury_status)}</span><small>${esc(pl.position || '')} · ${esc(gameLine(s) || pl.nfl_team || 'FA')}${pl.state === 'waivers' ? ' · waivers' : ''}</small>
                 <small class="mt-facts">${esc(facts)}</small></span></button>${scoreHtml(actual(s), s.proj == null ? '-' : s.proj)}</div>`; }).join('')}</div>`
             : empty('No players match');
@@ -1832,26 +1908,24 @@
         switch (act) {
             case 'slot': lineupTap(Number(el.dataset.row)); break;
             case 'pinfo': infoSheet(Number(el.dataset.pid)); break;
+            case 'mu-player': { const pid = Number(el.dataset.pid), p = state.mu && state.mu.players[pid];
+                if (p) sheet(p.name, await playerCard(p, state.mu.stats[pid]), [{ label: 'Close' }], null, cfg.wideSheets); break; }
             case 'player': if (state.lineup && state.lineup.selected != null) lineupTap(Number(el.dataset.row)); else playerSheet(Number(el.dataset.row)); break;
             case 'drop': { const LU = state.lineup; confirmDrop(LU.team.id, lineupRows(LU.roster)[Number(el.dataset.row)].e, refresh); break; }
             case 'search': go('players', '', { q: state.root.querySelector('#mt-q').value.trim(), pos: state.route.query.get('pos') || '', state: state.route.query.get('state') || '' }); break;
+            case 'tb-view': state.tb.view = Number(el.dataset.team); tbRedraw(); break;
+            case 'tb-pick': tbPick(Number(el.dataset.pid)); break;
+            case 'tb-add': tbAdd(); break;
+            case 'tb-remove': { const id = Number(el.dataset.team), tb = state.tb, n = state.root.querySelector('#mt-tnote'); if (n) tb.note = n.value;
+                go('players', 'trade', { with: tb.parties.slice(1).filter(x => x !== id).join(',') }); break; }
             case 'trade-send': {
-                const parties = String(el.dataset.with).split(',').map(Number);
-                if (parties.length > 2) {
-                    const items = [...state.root.querySelectorAll('select[data-move]')].filter(x => x.value).map(x => ({ player_id: Number(x.dataset.pid), from_team_id: Number(x.dataset.from), to_team_id: Number(x.value) }));
-                    if (!items.length) { toast('Pick at least one player to move.', true); break; }
-                    const idle = parties.filter(t => !items.some(i => i.from_team_id === t || i.to_team_id === t));
-                    if (idle.length) { toast(`${idle.map(teamName).join(', ')} ${idle.length > 1 ? 'aren\'t' : 'isn\'t'} in the trade yet.`, true); break; }
-                    el.disabled = true;
-                    try { await actions.proposeItems(items, state.root.querySelector('#mt-tnote').value.trim()); toast('Offer sent'); invalidate(); go('roster', 'trades'); }
-                    catch (err) { fail(err); el.disabled = false; }
-                    break;
-                }
-                const give = [...state.root.querySelectorAll('input[name=give]:checked')].map(x => Number(x.value));
-                const get = [...state.root.querySelectorAll('input[name=get]:checked')].map(x => Number(x.value));
-                if (!give.length && !get.length) { toast('Pick at least one player.', true); break; }
+                const tb = state.tb;
+                const items = [...tb.moves].map(([pid, m]) => ({ player_id: pid, from_team_id: m.from, to_team_id: m.to }));
+                if (!items.length) { toast('Pick at least one player to move.', true); break; }
+                const idle = tb.parties.filter(t => !items.some(i => i.from_team_id === t || i.to_team_id === t));
+                if (idle.length) { toast(`${idle.map(teamName).join(', ')} ${idle.length > 1 ? 'aren\'t' : 'isn\'t'} in the trade yet.`, true); break; }
                 el.disabled = true;
-                try { await actions.propose(parties[1], give, get, state.root.querySelector('#mt-tnote').value.trim()); toast('Offer sent'); invalidate(); go('roster', 'trades'); }
+                try { await actions.proposeItems(items, state.root.querySelector('#mt-tnote').value.trim()); toast('Offer sent'); state.tb = null; invalidate(); go('roster', 'trades'); }
                 catch (err) { fail(err); el.disabled = false; }
                 break;
             }
@@ -1875,7 +1949,6 @@
         const el = e.target.closest('select[data-act]');
         if (!el) return;
         if (el.dataset.act === 'league') { setLeague(el.value); go('roster', '', {}, true); refresh(); }
-        else if (el.dataset.act === 'trade-with' && el.value) go('players', 'trade', { with: [el.dataset.with, el.value].filter(Boolean).join(','), get: state.route.query.get('get') || '' });
     }
     function onKey(e) {
         if (e.key !== 'Enter') return;
@@ -1885,7 +1958,25 @@
 
     // ------------------------------------------------------------------ phone render
     let renderToken = 0;
-    async function render(root, route) {
+    // live scores: while an NFL game is on, the lineup and matchup redraw every 15 s (the server rescores every 15 s),
+    // and once more when a game ends. Skipped while a sheet is open, a lineup move is half done, or the app is hidden.
+    const LIVE_MS = 15000;
+    // (shared: the desktop's My Team calls it with its own redraw)
+    function liveLoop(redraw) {
+        const lg = state.ctx && state.ctx.league;
+        if (!lg || lg.status !== 'in_season') return;
+        const tick = async () => {
+            if (document.hidden || document.querySelector('.mt-sheet-back,.mtd-pm-back') || (state.lineup && state.lineup.selected != null)) return;
+            const sb = await api(`/api/nfl/scoreboard?season=${lg.season}&week=${lg.current_week}`).catch(() => null);
+            if (!sb) return;
+            const games = sb.data || [], sig = games.map(g => `${g.id}:${g.status && g.status.state}`).join();
+            const changed = state.liveSig != null && sig !== state.liveSig;
+            state.liveSig = sig;
+            if (changed || games.some(g => g.status && g.status.state === 'in')) redraw();
+        };
+        state.timers.push(setInterval(tick, LIVE_MS));
+    }
+    async function render(root, route, quiet = false) {
         stopTimers();
         state.root = root; state.route = route;
         root.classList.add('mt');
@@ -1899,7 +1990,7 @@
         const mine = ++renderToken;
         if (!signedIn()) { root.innerHTML = loginView(); bindLogin(root, refresh); return; }
         if (!root.querySelector('.mt-top')) root.innerHTML = '<div class="mt-loading">Loading your league...</div>';
-        else { const b = root.querySelector('.mt-body'); if (b) b.classList.add('busy'); }
+        else if (!quiet) { const b = root.querySelector('.mt-body'); if (b) b.classList.add('busy'); }
         try {
             const c = await context();
             const q = route.query || new URLSearchParams();
@@ -1913,6 +2004,7 @@
             const st = standings && standings.divisions.flatMap(d => d.teams).find(t => t.team_id === team.id);
             root.innerHTML = shell(view, team, st, inner);
             fitText(root.querySelector('.mt-name'), 14);
+            if (view === 'matchup' || (view === 'roster' && !route.panel) || (view === 'league' && !route.panel && q.get('show') === 'scoreboard')) liveLoop(() => render(state.root, state.route, true));
             if (route.panel === 'chat') { const log = root.querySelector('#mt-chat-log'); if (log) runChat(log, chatBubble, empty('No messages yet', 'Say something.')); }
             if (route.panel === 'messages') { const log = root.querySelector('#mt-chat-log[data-thread]'); if (log) runChat(log, pmBubble(state.pmWith), empty('No messages yet', 'Only the two of you see this thread.'), `/messages/${log.dataset.thread}`); }
         } catch (e) {
@@ -1928,10 +2020,10 @@
         init, render, refresh, signedIn, server, href, version: 2,
         core: {
             cfg, state, api, L, cached, invalidate, context, isCommish, isMine, inSeason, teamName, login, signOut, setLeague, signedIn, server, token, sameOrigin, ApiError, bindLogin,
-            esc, one, short, injury, injuryCode, nflLogo, nflSrc, headshot, headshotSrc, logoSrc, teamLogo, when, kickoff, record, ordinal, gameLine, actual, nflColor, nflResult, vsProj, statsFor, ICON,
+            esc, one, short, injury, fieldState, injuryCode, nflLogo, nflSrc, headshot, headshotSrc, logoSrc, teamLogo, when, kickoff, record, ordinal, gameLine, actual, nflColor, nflResult, vsProj, statsFor, ICON,
             SLOT_ORDER, POSITIONS, FILTERS, DAYS, TIEBREAKS, canSlot, lineupRows, canMove, movePlayer, moveTargets, rosterRoom,
             actions, addOrClaim, confirmDrop, waiverRule, txLabel, describeTx, winProb, projectedBracket, bracketData, bracketList, serverBrackets, playoffCut, matchupData,
-            tradeGroups, tradeStatus, tradeVerbs, settingsData, settingsBody, toLocalInput, commonAction, playerAction, playerWhere, runChat, stopTimers,
+            tradeGroups, tradeStatus, tradeVerbs, settingsData, settingsBody, toLocalInput, commonAction, playerAction, playerWhere, runChat, stopTimers, liveLoop,
             mediaHtml, attachBtn, pmBubble, uploadMedia,
             toast, fail, sheet, confirmSheet, activity, linkSheet, fitText, playerCard, playoffPicture, playoffGames, playerIcon, findPlayers, seasonMetrics, weekCharts, BAND_COL, cssVar, statParts
         }
