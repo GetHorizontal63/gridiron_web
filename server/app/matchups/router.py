@@ -176,12 +176,28 @@ async def matchup_timeline(request: Request, league_id: int, matchup_id: int, us
                      "WHERE m.id = ? AND m.league_id = ?", (matchup_id, league_id)).fetchone()
     if m is None:
         raise HTTPException(404, "matchup not found")
+    from ..rosters import projections
+    svc: GameDataService = request.app.state.gamedata
     if m["week"] <= (m["current_week"] or 0) and not conn.execute(
             "SELECT 1 FROM fantasy_play_points WHERE league_id = ? AND week = ? LIMIT 1", (league_id, m["week"])).fetchone():
-        svc: GameDataService = request.app.state.gamedata
         try:
             games = (await svc.scoreboard(m["season"], m["week"])).data
             await plays.record_week(conn, svc, league_id, m["season"], m["week"], games)
         except AllProvidersFailed:
             pass                                    # no game data right now: show what's recorded
-    return _guard(plays.timeline, conn, league_id, matchup_id)
+    out = _guard(plays.timeline, conn, league_id, matchup_id)
+    # for the win probability over time: each starter's projection and his NFL game's kickoff and state
+    try:
+        games = {}
+        for g in (await svc.scoreboard(m["season"], m["week"])).data:
+            for t in (g.home, g.away):
+                games[t.team.abbr] = {"kickoff": g.kickoff.isoformat(), "state": g.status.state}
+    except AllProvidersFailed:
+        games = {}
+    ids = [p["player_id"] for side in out["sides"].values() for p in side["starters"]]
+    proj = await projections.projected_points(conn, getattr(request.app.state, "http", None), league_id, m["season"], m["week"], ids)
+    for side in out["sides"].values():
+        for p in side["starters"]:
+            g = games.get(p["nfl_team"] or "")
+            p.update(proj=proj.get(p["player_id"]), kickoff=g["kickoff"] if g else None, game_state=g["state"] if g else None)
+    return out

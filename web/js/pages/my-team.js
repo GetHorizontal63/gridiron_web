@@ -475,13 +475,12 @@
         const games = data.matchups && data.matchups.length ? data.matchups : week > lg.regular_season_weeks ? await C.playoffGames(week) : [];
         if (!(data.matchups && data.matchups.length) && games.length) data.final = games.every(g => g.final);
         const focusId = Number(q.get('team')) || team.id;
-        // All games: the site's own Schedule page for this week (its scoreboard), as on the Current Season pages
-        const allGames = sitePage('schedule', { week }) || href('matchup', '', { week, m: 'all' });
-        if (q.get('m') === 'all' && !allGames.startsWith('#')) { location.replace(allGames); return ''; }
+        // All games: this season's schedule, any week, live for the current one (Scores or Win probability)
+        const allGames = href('matchup', '', { m: 'all' });
         const show = q.get('m') === 'all' ? null : (games.find(m => m.home.team_id === focusId || m.away.team_id === focusId) || null);
         const pick = seg([['all', 'All games', allGames], ...games.map(m => [String(m.id), `${m.home.abbrev || ''} v ${m.away.abbrev || ''}`, href('matchup', '', { team: m.home.team_id })])], show ? String(show.id) : 'all', 'mtd-full');
         const bar = `<div class="mtd-bar">${pick}</div>`;
-        if (!show) return bar + panel(`Week ${week} scores`, games.length ? matchGrid(games) : empty('No games this week', week > lg.regular_season_weeks ? 'Playoff games are on the League tab\'s bracket.' : ''));
+        if (!show) return bar + await scheduleView(q);
         const d = await C.matchupData(show, week, data.final);
         const own = t => (S.ctx.byId[t.team_id] || {}).owner_name || t.owner_name || t.name;
         S.nextHero = { key: `mu${show.id}`, title: `${own(show.home)} vs ${own(show.away)}`, image: 'background-10.png',
@@ -531,6 +530,169 @@
             ${head}<tbody>${rows}</tbody></table></div></section>`;
         return bar + band + perf + box + (games.length > 1 ? panel('Around the league', matchGrid(games.filter(m => m.id !== show.id))) : '');
     }
+    // ------------------------------------------------------------------ the season's schedule (Matchup > All games)
+    // From the league server only: week summary tiles, then a card per game with each
+    // side's record going in, top starter, projection and weekly rank. Win probability: each game's chance over time,
+    // rebuilt from its scoring plays (the matchup timeline) and every starter's projection and kickoff.
+    const GAME_MS = 3.25 * 3600 * 1000;
+    const colorCache = {};
+    function logoColor(src) {
+        if (!src) return Promise.resolve(null);
+        return colorCache[src] || (colorCache[src] = new Promise(res => {
+            const img = new Image(); img.crossOrigin = 'anonymous';
+            img.onload = () => { try {
+                const cv = document.createElement('canvas'); cv.width = cv.height = 48;
+                const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(img, 0, 0, 48, 48);
+                const d = cx.getImageData(0, 0, 48, 48).data, bins = Array.from({ length: 24 }, () => ({ w: 0, r: 0, g: 0, b: 0 }));
+                for (let i = 0; i < d.length; i += 4) {
+                    if (d[i + 3] < 200) continue;
+                    const r = d[i] / 255, g = d[i + 1] / 255, c = d[i + 2] / 255, mx = Math.max(r, g, c), mn = Math.min(r, g, c), l = (mx + mn) / 2;
+                    const sat = mx === mn ? 0 : (mx - mn) / (1 - Math.abs(2 * l - 1));
+                    if (sat < 0.28 || l < 0.12 || l > 0.88) continue;
+                    let h = mx === r ? ((g - c) / (mx - mn)) % 6 : mx === g ? (c - r) / (mx - mn) + 2 : (r - g) / (mx - mn) + 4;
+                    h = ((h * 60) + 360) % 360;
+                    const wt = h >= 12 && h <= 45 && l > 0.45 ? sat * 0.25 : sat;
+                    const bin = bins[Math.floor(h / 15) % 24]; bin.w += wt; bin.r += d[i] * wt; bin.g += d[i + 1] * wt; bin.b += d[i + 2] * wt;
+                }
+                const best = bins.reduce((m, x) => x.w > m.w ? x : m, bins[0]);
+                res(best.w <= 35 ? null : '#' + [best.r, best.g, best.b].map(v => Math.round(v / best.w).toString(16).padStart(2, '0')).join(''));
+            } catch (_) { res(null); } };
+            img.onerror = () => res(null);
+            img.src = src;
+        }));
+    }
+    // a side's expected final score and variance at time t (ms): points so far + what is left of each starter's projection
+    function sideAt(side, t) {
+        let score = 0;
+        for (const e of side.events) { if (Date.parse(e.wallclock) <= t) score = e.score; else break; }
+        let mean = score, v = 9;
+        for (const p of side.starters) {
+            const k = p.kickoff ? Date.parse(p.kickoff) : null;
+            const left = k == null ? 0 : Math.min(1, Math.max(0, 1 - (t - k) / GAME_MS));
+            mean += left * (p.proj || 0); v += left * 64;
+        }
+        return { score, mean, v };
+    }
+    function wpSeries(tl, final, result) {
+        const H = tl.sides.home, A = tl.sides.away;
+        const kicks = [...H.starters, ...A.starters].map(p => p.kickoff && Date.parse(p.kickoff)).filter(Boolean);
+        if (!kicks.length) return null;
+        const start = Math.min(...kicks) - 15 * 60000, lastKick = Math.max(...kicks);
+        const end = final ? lastKick + GAME_MS : Math.min(Date.now(), lastKick + GAME_MS);
+        if (end <= start) return { start, pts: [], pre: wpAt(H, A, start) };
+        const times = new Set();
+        for (let t = start; t <= end; t += 10 * 60000) times.add(t);
+        [...H.events, ...A.events].forEach(e => { const t = Date.parse(e.wallclock); if (t >= start && t <= end) times.add(t); });
+        times.add(end);
+        const pts = [...times].sort((a, b) => a - b).map(t => [t, Math.round(wpAt(H, A, t) * 1000) / 10]);
+        if (final && result != null) pts.push([end + 60000, result * 100]);
+        return { start, end, pts, pre: wpAt(H, A, start) };
+    }
+    function wpAt(H, A, t) { const h = sideAt(H, t), a = sideAt(A, t); return C.phi((h.mean - a.mean) / Math.sqrt(h.v + a.v)); }
+
+    async function scheduleView(q) {
+        const c = S.ctx, lg = c.league, myId = c.myTeam && c.myTeam.id;
+        const lastWeek = Math.max(lg.regular_season_weeks || 1, lg.current_week || 1);
+        const week = Math.min(Number(q.get('week')) || lg.current_week || 1, lastWeek);
+        const mode = q.get('view') === 'wp' ? 'wp' : 'scores';
+        const [data, sched] = await Promise.all([
+            C.api(C.L(`/matchups?week=${week}`)).catch(() => ({ matchups: [] })),
+            C.cached(C.L('/schedule')).catch(() => ({ matchups: [] }))]);
+        const games = data.matchups && data.matchups.length ? data.matchups : week > lg.regular_season_weeks ? await C.playoffGames(week) : [];
+        const started = week <= (lg.current_week || 0);
+        const final = !!data.final;
+        // each game's timeline (scoring plays, starters, projections, kickoffs) and each team's starters' points
+        const real = games.filter(g => Number.isInteger(g.id));
+        const [tls, scores] = await Promise.all([
+            // the first timeline records the week's plays if the server hasn't yet; the rest then read them together
+            (async () => { if (!started || !real.length) return real.map(() => null);
+                const tl = g => C.api(C.L(`/matchups/${g.id}/timeline`)).catch(() => null);
+                const first = await tl(real[0]); return [first, ...await Promise.all(real.slice(1).map(tl))]; })(),
+            Promise.all(real.flatMap(g => [g.home.team_id, g.away.team_id]).map(id => started ? C.api(C.L(`/teams/${id}/score?week=${week}`)).catch(() => null) : null))]);
+        const tlOf = Object.fromEntries(real.map((g, i) => [g.id, tls[i]]));
+        const scoreOf = Object.fromEntries(real.flatMap(g => [g.home.team_id, g.away.team_id]).map((id, i) => [id, scores[i]]));
+        // record going into the week (regular season games already decided)
+        const recOf = id => { let w = 0, l = 0, t = 0;
+            for (const m of sched.matchups || []) { if (m.week >= week || m.phase && m.phase !== 'regular' || m.home.score == null || m.away.score == null) continue;
+                const me = m.home.team_id === id ? m.home : m.away.team_id === id ? m.away : null; if (!me) continue;
+                const them = me === m.home ? m.away : m.home; if (me.score > them.score) w++; else if (me.score < them.score) l++; else t++; }
+            return t ? `${w}-${l}-${t}` : `${w}-${l}`; };
+        const all = games.flatMap(g => [g.home, g.away]).filter(s => s.score != null);
+        const rankOf = id => { const me = all.find(s => s.team_id === id); return me ? 1 + all.filter(s => s.score > me.score).length : null; };
+        const projOf = (g, side) => { const tl = tlOf[g.id]; const st = tl && tl.sides[side] ? tl.sides[side].starters : [];
+            const v = st.reduce((a, p) => a + (p.proj || 0), 0); return st.some(p => p.proj != null) ? v : null; };
+        const logo = t => { const src = C.logoSrc(c.byId[t.team_id] || t); return src ? `<img src="${esc(src)}" alt="" onerror="this.style.visibility='hidden'">` : '<span class="mtd-nologo"></span>'; };
+        const teamsThisWeek = games.length * 2;
+        const teamRow = (g, side, won) => {
+            const t = g[side], sc = scoreOf[t.team_id], top = sc && sc.starters ? sc.starters.slice().sort((a, b) => b.points - a.points)[0] : null;
+            const pr = projOf(g, side), rk = rankOf(t.team_id);
+            return `<div class="sc-team${won ? ' won' : ''}${t.team_id === myId ? ' mtd-me' : ''}">${logo(t)}
+                <div class="sc-who"><a class="mgr-link" href="${href('roster', '', { team: t.team_id === myId ? '' : t.team_id })}">${esc(t.name)}</a><small>${esc(t.owner_name || (c.byId[t.team_id] || {}).owner_name || '')} · ${recOf(t.team_id)}</small></div>
+                <div class="sc-top">${top && top.points ? `<b>${esc(top.name)}</b><small>${esc(top.position || '')} · ${one(top.points)} pts</small>` : '<small>-</small>'}</div>
+                <div class="sc-proj"><b>${pr == null ? '-' : one(pr)}</b><small>Proj</small></div>
+                <div class="sc-rank"><b>${rk ? `#${rk}` : '-'}</b><small>of ${teamsThisWeek}</small></div>
+                <div class="sc-score">${t.score == null ? '-' : one(t.score)}</div></div>`;
+        };
+        const state = g => { const done = final && g.home.score != null && g.away.score != null;
+            return { done, live: !done && started && week === lg.current_week, hw: done && g.home.score > g.away.score, aw: done && g.away.score > g.home.score }; };
+        const head = (g, st) => { const h = projOf(g, 'home'), a = projOf(g, 'away');
+            const upset = st.done && h != null && a != null && ((h >= a && st.aw) || (a > h && st.hw));
+            return `<div class="sc-head"><span class="pill ${st.done ? 'pill-dark' : 'pill-accent'}">${st.done ? 'Final' : st.live ? 'Live' : 'Upcoming'}</span>
+                <span>${esc(g.division || (week > lg.regular_season_weeks ? 'Playoffs' : `Week ${week}`))}</span>${st.done ? `<span>Margin ${one(Math.abs(g.home.score - g.away.score))}</span>` : ''}
+                ${upset ? '<span class="sc-upset">Upset</span>' : ''}${week === lg.current_week && g.home.team_id ? `<a class="sc-open" href="${href('matchup', '', { team: g.home.team_id })}">Open matchup →</a>` : ''}</div>`; };
+        // the header: week title, then the Scores / Win probability toggle left of the season and week pickers
+        const seasons = [Number(lg.season)];                  // the league server's own season
+        const tools = `<div class="section-tools mtd-sched-tools">${seg([['scores', 'Scores', href('matchup', '', { m: 'all', week })], ['wp', 'Win probability', href('matchup', '', { m: 'all', week, view: 'wp' })]], mode)}
+            <select class="select" data-act="sched-season">${seasons.map(y => `<option value="${y}"${y === Number(lg.season) ? ' selected' : ''}>${y} season</option>`).join('')}</select>
+            <select class="select" data-act="sched-week" data-view="${mode === 'wp' ? 'wp' : ''}">${Array.from({ length: lastWeek }, (_, i) => i + 1).map(w => `<option value="${w}"${w === week ? ' selected' : ''}>Week ${w}</option>`).join('')}</select></div>`;
+        const top = `<div class="panel-head mtd-sched-head"><div><div class="eyebrow">${esc(lg.season)} ${week > lg.regular_season_weeks ? 'playoffs' : 'regular season'}${week === lg.current_week ? ' · this week' : ''}</div>
+            <h2 class="section-title">Week ${week}</h2></div>${tools}</div>`;
+        if (!games.length) return top + empty('No games this week');
+        if (mode === 'scores') {
+            const sc = games.filter(g => g.home.score != null).flatMap(g => [{ n: g.home.name, v: g.home.score }, { n: g.away.name, v: g.away.score }]);
+            const hi = sc.reduce((m, x) => !m || x.v > m.v ? x : m, null), lo = sc.reduce((m, x) => !m || x.v < m.v ? x : m, null);
+            const close = games.filter(g => g.home.score != null && g.away.score != null).reduce((m, g) => !m || Math.abs(g.home.score - g.away.score) < Math.abs(m.home.score - m.away.score) ? g : m, null);
+            const avg = sc.length ? sc.reduce((t, x) => t + x.v, 0) / sc.length : null;
+            const tile = (v, l, s2 = '') => `<div class="stat-tile"><div class="v">${v}</div><div class="l">${l}</div>${s2 ? `<div class="s">${esc(s2)}</div>` : ''}</div>`;
+            const tiles = sc.length ? `<div class="stat-tiles tiles-4">${tile(one(hi.v), 'High score', hi.n)}${tile(one(lo.v), 'Low score', lo.n)}${tile(one(avg), final ? 'League average' : 'League average so far', `${sc.length} teams`)}
+                ${close ? tile(one(Math.abs(close.home.score - close.away.score)), 'Closest game', `${close.home.abbrev || close.home.name} v ${close.away.abbrev || close.away.name}`) : ''}</div>` : '';
+            return top + tiles + `<div class="sc-grid">${games.map(g => { const st = state(g); return `<div class="sc-card">${head(g, st)}${teamRow(g, 'home', st.hw)}${teamRow(g, 'away', st.aw)}</div>`; }).join('')}</div>`;
+        }
+        // win probability: one chart per game, home's chance (logo colours: home above 50%, away below)
+        const charts = [];
+        const cards = games.map((g, i) => {
+            const st = state(g), tl = tlOf[g.id];
+            const res = st.done ? (st.hw ? 1 : st.aw ? 0 : 0.5) : null;
+            const ser = tl ? wpSeries(tl, st.done, res) : null;
+            const nowP = ser && ser.pts.length ? ser.pts[ser.pts.length - 1][1] : ser ? Math.round(ser.pre * 1000) / 10 : null;
+            const side = (t, p, right) => `<div class="mtd-wp-side${right ? ' right' : ''}${t.team_id === myId ? ' mtd-me' : ''}">${logo(t)}<span class="mtd-wp-nm"><b>${esc(t.name)}</b><small>${esc(t.owner_name || '')} · ${recOf(t.team_id)}</small></span>
+                <span class="mtd-wp-pct">${p == null ? '-' : `${Math.round(p)}%`}</span><span class="mtd-wp-sc">${t.score == null ? '-' : one(t.score)}</span></div>`;
+            const id = `mtd-wp-${i}`;
+            if (ser && ser.pts.length > 1) charts.push({ id, g, ser });
+            return `<div class="sc-card mtd-wp-card">${head(g, st)}<div class="mtd-wp-teams">${side(g.home, nowP, false)}${side(g.away, nowP == null ? null : 100 - nowP, true)}</div>
+                ${ser && ser.pts.length > 1 ? `<div class="mtd-wp-chart" id="${id}"></div>` : `<div class="mtd-wp-pre">${ser ? `Kickoff ${esc(C.kickoff(new Date(ser.start + 15 * 60000).toISOString()))}` : 'No lineups yet'}</div>`}</div>`;
+        });
+        S.afterRender = host => { if (!window.echarts) return;
+            const v = k => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
+            charts.forEach(async ({ id, g, ser }) => {
+                const el = host.querySelector('#' + id); if (!el) return;
+                const [hc, ac] = await Promise.all([g.home, g.away].map(t => logoColor(C.logoSrc(c.byId[t.team_id] || t))));
+                const home = hc || v('--ink'), away = ac && ac !== hc ? ac : v('--muted');
+                const fmt = t => new Date(t).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+                echarts.init(el).setOption({ animation: false, grid: { left: 40, right: 12, top: 10, bottom: 24 },
+                    tooltip: { trigger: 'axis', formatter: ps => { const [t, p] = ps[ps.length - 1].value; return `${fmt(t)}<br>${esc(g.home.abbrev || g.home.name)} ${one(p)}% · ${esc(g.away.abbrev || g.away.name)} ${one(100 - p)}%`; } },
+                    xAxis: { type: 'time', min: ser.start, max: ser.pts[ser.pts.length - 1][0], axisLabel: { color: v('--muted'), fontSize: 10, hideOverlap: true, formatter: t => new Date(t).toLocaleString('en-US', { weekday: 'short', hour: 'numeric' }) },
+                             axisLine: { lineStyle: { color: v('--line') } }, splitLine: { show: false } },
+                    yAxis: { type: 'value', min: 0, max: 100, interval: 25, axisLabel: { color: v('--muted'), fontSize: 10, formatter: x => `${x}%` }, splitLine: { lineStyle: { color: v('--line') } } },
+                    // home's side of 50% in its logo colour, away's below, and the chance itself as an ink line
+                    series: [{ type: 'line', data: ser.pts.map(([t, p]) => [t, Math.max(p, 50)]), showSymbol: false, silent: true, lineStyle: { width: 0 }, areaStyle: { origin: 50, color: home, opacity: 0.3 }, tooltip: { show: false } },
+                             { type: 'line', data: ser.pts.map(([t, p]) => [t, Math.min(p, 50)]), showSymbol: false, silent: true, lineStyle: { width: 0 }, areaStyle: { origin: 50, color: away, opacity: 0.3 }, tooltip: { show: false } },
+                             { type: 'line', data: ser.pts, showSymbol: false, lineStyle: { width: 2, color: v('--ink') }, itemStyle: { color: v('--ink') }, z: 3 }] });
+            });
+        };
+        return top + `<div class="sc-grid mtd-wp-grid">${cards.join('')}</div>`;
+    }
+
     function matchGrid(games) {
         const myId = S.ctx.myTeam && S.ctx.myTeam.id;
         return `<div class="mtd-matches">${games.map(m => {
@@ -790,6 +952,7 @@
         if (!el) return;
         if (el.dataset.act === 'league') { C.setLeague(el.value); location.hash = '#/roster'; route(); }
         else if (el.dataset.act === 'trade-with') location.hash = href('roster', 'trade', { with: el.value });
+        else if (el.dataset.act === 'sched-week') location.hash = href('matchup', '', { m: 'all', week: el.value, view: el.dataset.view });
         else if (el.dataset.act === 'draft-team') location.hash = href('league', 'draft', { by: 'team', t: el.value });
     });
     root.addEventListener('keydown', e => {
@@ -840,6 +1003,8 @@
             const st = standings && standings.divisions.flatMap(d => d.teams).find(t => t.team_id === team.id);
             frame(cur.view, team, st);
             root.innerHTML = html;
+            const after = S.afterRender; S.afterRender = null;
+            if (after) after(root);
             signOutLink();
             // live scores: the lineup and the matchup redraw every 15 s while a game is on
             if (cur.view === 'matchup' || (cur.view === 'roster' && !cur.sub) || (cur.view === 'league' && cur.sub === 'scoreboard')) C.liveLoop(() => route(true));

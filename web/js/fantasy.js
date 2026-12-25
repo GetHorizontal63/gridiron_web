@@ -2020,7 +2020,7 @@
         init, render, refresh, signedIn, server, href, version: 2,
         core: {
             cfg, state, api, L, cached, invalidate, context, isCommish, isMine, inSeason, teamName, login, signOut, setLeague, signedIn, server, token, sameOrigin, ApiError, bindLogin,
-            esc, one, short, injury, fieldState, injuryCode, nflLogo, nflSrc, headshot, headshotSrc, logoSrc, teamLogo, when, kickoff, record, ordinal, gameLine, actual, nflColor, nflResult, vsProj, statsFor, ICON,
+            esc, one, short, injury, fieldState, injuryCode, nflLogo, nflSrc, headshot, headshotSrc, logoSrc, teamLogo, when, kickoff, record, ordinal, gameLine, actual, nflColor, nflResult, vsProj, statsFor, ICON, phi,
             SLOT_ORDER, POSITIONS, FILTERS, DAYS, TIEBREAKS, canSlot, lineupRows, canMove, movePlayer, moveTargets, rosterRoom,
             actions, addOrClaim, confirmDrop, waiverRule, txLabel, describeTx, winProb, projectedBracket, bracketData, bracketList, serverBrackets, playoffCut, matchupData,
             tradeGroups, tradeStatus, tradeVerbs, settingsData, settingsBody, toLocalInput, commonAction, playerAction, playerWhere, runChat, stopTimers, liveLoop,

@@ -352,3 +352,26 @@ body table tr.mtd-redzone:not(.mtd-target):not(.mtd-sel) > td:first-child, body 
     box-shadow:inset 5px 0 0 var(--accent),inset 0 2px 0 var(--accent),inset 0 -2px 0 var(--accent)}
 body table tr.mtd-redzone:not(.mtd-target):not(.mtd-sel) > td:last-child, body table td.mtd-redzone.mtd-faway{
     box-shadow:inset -5px 0 0 var(--accent),inset 0 2px 0 var(--accent),inset 0 -2px 0 var(--accent)}
+
+/* Matchup > All games: the season's schedule (Scores / Win probability) */
+.mtd-sched-head{margin-top:18px;align-items:flex-end}
+.mtd-sched-tools{display:flex;align-items:center;gap:10px;flex:0 0 auto;margin:0}
+.mtd-sched-tools .mtd-seg{flex:0 0 auto;margin:0}
+.mtd-sched-tools .mtd-seg button{width:136px;white-space:nowrap}
+.mtd-sched-tools .select{width:140px;flex:0 0 140px}
+.mtd-nologo{display:inline-block;width:34px;height:34px;border-radius:50%;background:var(--surface-2)}
+.mtd-wp-teams{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 16px 6px}
+.mtd-wp-side{display:flex;align-items:center;gap:10px;min-width:0;height:44px}
+.mtd-wp-side.right{flex-direction:row-reverse;text-align:right}
+.mtd-wp-side img{width:34px;height:34px;flex:0 0 34px;object-fit:contain}
+.mtd-wp-nm{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
+.mtd-wp-nm b,.mtd-wp-nm small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mtd-wp-nm b{font-size:14px}
+.mtd-wp-nm small{font-size:11px;color:var(--muted)}
+.mtd-wp-pct{flex:0 0 52px;font-family:var(--display);font-size:22px;font-weight:800;line-height:1}
+.mtd-wp-sc{flex:0 0 56px;font-size:13px;font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums}
+.mtd-wp-side.mtd-me .mtd-wp-nm b{color:var(--accent)}
+.mtd-wp-chart{height:180px;margin:0 8px 8px}
+.mtd-wp-pre{height:180px;display:grid;place-items:center;color:var(--muted);font-size:13px;font-weight:600}
+.sc-card.mtd-wp-card{height:300px;padding:0;justify-content:flex-start}
+.mtd-wp-card .sc-head{padding:14px 18px 0}
